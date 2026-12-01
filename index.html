@@ -18,7 +18,7 @@
      running an old build can always find their way to the newest one. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://cdn.jsdelivr.net https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://maps.geoapify.com; connect-src 'self' https://hfzizrzqrneuciykpuez.supabase.co wss://hfzizrzqrneuciykpuez.supabase.co https://nominatim.openstreetmap.org https://api.geocod.io https://api.geoapify.com https://api.openrouteservice.org; frame-src https://www.google.com https://maps.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<title>Salesly VDA125 v125</title>
+<title>Salesly VDA126 v126</title>
 <script>
 /* VDA122: ask for the live version the moment the page opens, while the start screen is
    still up. A newer build reloads BEHIND the start screen (autoUpdate, below), so an update
@@ -1273,6 +1273,12 @@ function persistDirty(){
 const APP_VER=(String(document.title).match(/\bVDA[\w.\-]*|\bv[\w.\-]+/i)||[""])[0];
 const VIEWPORT_LIMIT=4000;        // A/B pins per pan. Clustering handles this fine; dense metros (Chicago ~3,800 prospects) now load fully instead of stopping at a few hundred.
 let _lastBox="";                  // dedupe identical viewport queries
+/* VDA126: every pan used to re-download all 1,445 customers and every visited office (4,311 offices, 4.5 MB,
+   1.7 s in the database for Chicago). get_offices_in_viewport_v3 sends rows as values (40% smaller, 5x faster)
+   and, between full loads, only the prospects in the box (39 ms, 1.1 MB). Customers and visited offices are
+   kept from the last full load and kept current by the live updates. */
+let VP_V3=true, _fixedAt=0;
+const FIXED_TTL=10*60*1000;
 let _vpAgain=false;               // VDA123: the map moved while a load was running — load the new area after it
 let _didInitialFit=false;         // fit the map to the user ONCE on first load, then never yank them back
 
@@ -1296,6 +1302,11 @@ async function cloudInit(){
     else {
       try{ sb=window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,storageKey:"salesly_auth",storage:window.localStorage}}); cloudOn=true; }
       catch(e){ lastSyncErr="bad Supabase URL or key"; }
+      // VDA126: a renewal the server refused arrives here as SIGNED_OUT
+      try{ if(sb) sb.auth.onAuthStateChange((evt, session)=>{
+        if(evt==="SIGNED_OUT"){ if(sbUser && !_signingOut) setTimeout(onSessionLost, 0); }
+        else if(session && session.user){ sbUser=session.user; }
+      }); }catch(e){}
     }
   }
   try{setSyncBadge();}catch(e){}
@@ -1378,7 +1389,7 @@ function appToDb(o){
    unconditionally (your customers stay pinned at any zoom); A/B prospects only
    come back if they're inside the box, capped. Panning replaces the A/B set. */
 async function loadViewport(bounds, opts){
-  if(!cloudOn||!sb) return false;
+  if(!cloudOn||!sb||_authLost) return false;   // VDA126: signed out — ask, don't hammer
   opts=opts||{};
   let b=bounds;
   if(!b && typeof mapObj!=="undefined" && mapObj){ try{ b=mapObj.getBounds(); }catch(e){} }
@@ -1393,16 +1404,38 @@ async function loadViewport(bounds, opts){
   if(pulling){ _vpAgain=true; return false; }
   pulling=true;
   try{
-    let rows=null;
+    let rows=null, gotFixed=true;
+    const wantFixed = !!opts.force || !_fixedAt || (Date.now()-_fixedAt > FIXED_TTL);
     try{
-      const {data,error}=await withTimeout(sb.rpc("get_offices_in_viewport",{
-        min_lng:sw.lng, min_lat:sw.lat, max_lng:ne.lng, max_lat:ne.lat, p_limit:VIEWPORT_LIMIT
-      }), "loading offices");
-      if(error) throw error;
-      // RPC now returns a jsonb array (one value) to dodge PostgREST's 1000-row
-      // response cap. Normalize to a plain array whether it arrives parsed or as text.
-      rows = Array.isArray(data) ? data : (typeof data==="string" ? JSON.parse(data||"[]") : (data||[]));
+      if(VP_V3){
+        const {data,error}=await withTimeout(sb.rpc("get_offices_in_viewport_v3",{
+          min_lng:sw.lng, min_lat:sw.lat, max_lng:ne.lng, max_lat:ne.lat, p_limit:VIEWPORT_LIMIT, p_fixed:wantFixed
+        }), "loading offices");
+        if(error && /get_offices_in_viewport_v3|schema cache|Could not find the function|does not exist/i.test(error.message||"")) VP_V3=false;   // older database: use the original
+        else if(error) throw error;
+        else {
+          const d = typeof data==="string" ? JSON.parse(data||"{}") : (data||{});
+          if(!d || !Array.isArray(d.cols) || !Array.isArray(d.rows)) VP_V3=false;   // not the v3 shape → use the original
+          else {
+            const cols=d.cols, nc=cols.length;
+            rows=d.rows.map(a=>{ const o={}; for(let k=0;k<nc;k++) o[cols[k]]=a[k]; return o; });
+            gotFixed = d.fixed!==false;
+          }
+        }
+      }
+      if(!VP_V3){
+        const {data,error}=await withTimeout(sb.rpc("get_offices_in_viewport",{
+          min_lng:sw.lng, min_lat:sw.lat, max_lng:ne.lng, max_lat:ne.lat, p_limit:VIEWPORT_LIMIT
+        }), "loading offices");
+        if(error) throw error;
+        // RPC now returns a jsonb array (one value) to dodge PostgREST's 1000-row
+        // response cap. Normalize to a plain array whether it arrives parsed or as text.
+        rows = Array.isArray(data) ? data : (typeof data==="string" ? JSON.parse(data||"[]") : (data||[]));
+        gotFixed=true;
+      }
     }catch(rpcErr){
+      if(isAuthErr(rpcErr)) throw rpcErr;   // VDA126: signed out — no point trying the table directly
+      gotFixed=true;
       // FALLBACK: the RPC is missing, renamed, or erroring server-side. Without
       // this, the app silently kept showing the stale cached book — statuses the
       // dashboard pushed never appeared, which read as "sync is broken". Query
@@ -1436,6 +1469,10 @@ async function loadViewport(bounds, opts){
     // clobbered by the server's older copy on the next pan.
     const next={};
     rows.forEach(r=>{ const o=dbToApp(r); next[o.id]=DIRTY.has(o.id)?(store.offices[o.id]||o):o; });
+    if(!gotFixed){   // VDA126: a prospects-only answer — keep the customers and visited offices already on the phone
+      for(const id in store.offices){ if(next[id]) continue; const o=store.offices[id];
+        if(o && o.active!==false && (o.tier==="S" || (o.visits && String(o.visits).trim()))) next[id]=o; }
+    } else _fixedAt=Date.now();
     DIRTY.forEach(id=>{ if(store.offices[id]) next[id]=store.offices[id]; });
     store.offices=next;
     try{localStorage.setItem(SK,JSON.stringify(store));}catch(e){}
@@ -1443,6 +1480,7 @@ async function loadViewport(bounds, opts){
     return true;
   }catch(e){
     lastSyncErr=(e&&e.message)?e.message:"connection error";
+    if(isAuthErr(e)) onSessionLost();   // VDA126
     return false;
   }finally{
     pulling=false;
@@ -1491,7 +1529,7 @@ async function cloudPull(){ return loadViewport(null,{force:true}); }
 const PUSH_BATCH=6;   // VDA124: offices per save batch (see cloudPush)
 let _pushWarnAt=0;
 async function cloudPush(silent){
-  if(!cloudOn||!sb||pushing||!DIRTY.size) return false;
+  if(!cloudOn||!sb||pushing||!DIRTY.size||_authLost) return false;   // VDA126: signed out — keep it, ask first
   pushing=true;
   const ids=Array.from(DIRTY);
   try{
@@ -1611,6 +1649,7 @@ async function cloudPush(silent){
     return true;
   }catch(e){
     lastSyncErr=(e&&e.message)?e.message:"push failed";
+    if(isAuthErr(e)){ onSessionLost(); return false; }   // VDA126: the sign-in sheet says what to do
     if(!silent) toast("⚠️ Sync failed — saved on device");
     // VDA124: say it out loud (at most every 10 minutes) — a quiet failure is how visits waited days
     else if(DIRTY.size && Date.now()-_pushWarnAt>600000){ _pushWarnAt=Date.now();
@@ -1690,6 +1729,32 @@ async function cloudHeal(){ return; }
    session there IS no auth.uid(), so an un-signed-in app sees an empty database
    and every write is rejected. The app must sign in before it does anything. */
 let sbUser=null;
+/* VDA126 — A SIGN-IN THE SERVER HAS ENDED. Entering the two-step code on the dashboard logs out every other
+   sign-in of that person that hasn't done the two-step code (Supabase does this by design), so a rep who also uses
+   the dashboard found Salesly signed out the next time they opened it (Jason, Nov 30, 1:38 pm). The app didn't
+   notice: it kept asking for the map as a signed-out user (17 refused requests in 18 s), showed no pins and
+   no prompt, and saves failed quietly. Now: the first refusal stops all loading and saving, the sign-in sheet
+   opens with a plain explanation, nothing waiting to send is touched, and it is sent the moment you're back. */
+let _authLost=false, _signingOut=false;
+function isAuthErr(e){
+  if(!e) return false;
+  const m=String((e.message||e)+" "+(e.code||"")+" "+(e.status||"")+" "+(e.error_description||""));
+  return /PGRST30[0-3]|\bJWT\b|jwt expired|invalid claim|refresh token|Auth session missing|not authenticated|permission denied for (table|function|relation)|\b401\b/i.test(m);
+}
+function onSessionLost(){
+  if(_authLost || _signingOut) return;
+  _authLost=true; sbUser=null; lastSyncErr="Signed out — sign in again";
+  try{ cloudUnsubscribe(); }catch(e){}
+  try{ setSyncBadge(); }catch(e){}
+  const n=DIRTY.size;
+  setTimeout(()=>showLogin("You've been signed out on this phone. Sign in again to keep working"+
+    (n?" — your "+n+" change"+(n===1?"":"s")+" waiting to send "+(n===1?"is":"are")+" safe on this phone and will send as soon as you're in.":".")), 0);
+}
+async function sessionBack(){
+  _authLost=false; lastSyncErr="";
+  if(cloudOn && DIRTY.size){ try{ await cloudPush(true); }catch(e){} }
+  try{ setSyncBadge(); }catch(e){}
+}
 let _loginLock=false;   // when true, the login screen is up and nothing may render over it
 
 async function sbSession(){
@@ -1702,20 +1767,29 @@ async function sbSignIn(email, password){
   if(!sb) throw new Error("Not connected");
   const {data,error}=await sb.auth.signInWithPassword({email:email.trim(),password});
   if(error) throw new Error(error.message);
-  sbUser=data.user;
+  sbUser=data.user; _authLost=false;   // VDA126
   return sbUser;
 }
+/* VDA126: signing out used to (1) end this person's sign-in on EVERY device — the dashboard included — and
+   (2) throw away every visit and edit still waiting to send. Now it ends this phone's sign-in only, and
+   anything waiting stays on the phone and is sent the next time someone signs in here. */
 async function sbSignOut(){
-  if(sb){ try{ await sb.auth.signOut(); }catch(e){} }
-  sbUser=null;
-  store.offices={}; DIRTY.clear(); persistDirty(); _lastBox="";
-  try{localStorage.removeItem(SK);}catch(e){}
+  const n=DIRTY.size;
+  if(n && !confirm(n+" change"+(n===1?"":"s")+" haven't reached the team yet.\n\nThey stay on this phone and send the next time you sign in.\n\nSign out anyway?")) return false;
+  _signingOut=true;
+  if(sb){ try{ await sb.auth.signOut({scope:"local"}); }catch(e){} }
+  _signingOut=false;
+  sbUser=null; _lastBox="";
+  const keep={}; DIRTY.forEach(id=>{ if(store.offices[id]) keep[id]=store.offices[id]; });
+  store.offices=keep; persistDirty();
+  try{ localStorage.setItem(SK,JSON.stringify(store)); }catch(e){}
   rebuild(); render(); showLogin();
+  return true;
 }
 
 function showLogin(msg){
   hideSplash();               // the user needs to SEE the login form — never cover it
-  try{ openSync(); }catch(e){}
+  try{ openSync(msg); }catch(e){}   // VDA126: the reason is shown at the top of the sheet
   return;
 }
 function _showLogin_unused(msg){
@@ -1753,6 +1827,42 @@ function _showLogin_unused(msg){
   if(go) go.onclick=submit;
   const pw=document.getElementById('li_pw');
   if(pw) pw.addEventListener('keydown',ev=>{ if(ev.key==='Enter') submit(); });
+}
+
+/* VDA126 — Keep this phone signed in when the dashboard asks for the two-step code. Supabase ends every
+   sign-in of yours that hasn't done the code whenever you enter it somewhere else; once this phone has done it
+   too, it stays. Only shown to people who have two-step login set up (admins today). "Not now" waits a week. */
+const STEPUP_SKIP_KEY="salesly_stepup_skip";
+async function sbMaybeStepUp(fromSignIn){
+  try{
+    if(!cloudOn||!sb||!sb.auth||!sb.auth.mfa||_authLost||!sbUser) return;
+    if(!fromSignIn){ const t=+(localStorage.getItem(STEPUP_SKIP_KEY)||0); if(t && Date.now()-t<7*864e5) return; }
+    const {data}=await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+    if(!data || data.currentLevel==="aal2" || data.nextLevel!=="aal2") return;
+    const {data:f}=await sb.auth.mfa.listFactors();
+    const fac=(((f&&(f.totp||f.all))||[]).filter(x=>x.status==="verified"))[0];
+    if(!fac) return;
+    if(document.body.classList.contains('sheet-open')) return;   // never cover something the rep is doing
+    document.getElementById('sheetTitle').textContent="Stay signed in";
+    document.getElementById('sheetBody').innerHTML=`
+      <div style="font-size:13.5px;line-height:1.55;color:var(--ink);margin-bottom:12px;">You use a 6-digit two-step code for the dashboard. Enter it here once and signing in to the dashboard won't sign this phone out any more.</div>
+      <input id="su_code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456" style="width:100%;font-size:22px;letter-spacing:6px;text-align:center;padding:10px;border:1px solid var(--line);border-radius:12px;">
+      <div id="su_err" style="color:var(--danger);font-size:12.5px;min-height:16px;margin:6px 0;"></div>
+      <div class="actions"><button class="btn btn-ghost" id="su_skip">Not now</button><button class="btn btn-primary" id="su_go">Verify</button></div>`;
+    const go=document.getElementById('su_go'), inp=document.getElementById('su_code'), err=document.getElementById('su_err');
+    document.getElementById('su_skip').onclick=()=>{ try{localStorage.setItem(STEPUP_SKIP_KEY,String(Date.now()));}catch(e){} hideSheet(); };
+    const submit=async()=>{
+      const code=(inp.value||"").replace(/\s+/g,"");
+      if(!/^\d{6}$/.test(code)){ err.textContent="Enter the 6 digits from your authenticator app."; return; }
+      go.disabled=true; go.textContent="Checking…";
+      const {error}=await sb.auth.mfa.challengeAndVerify({factorId:fac.id, code});
+      if(error){ go.disabled=false; go.textContent="Verify"; err.textContent=/invalid|expired/i.test(error.message||"")?"That code didn't match — try the newest one.":(error.message||"Couldn't verify"); return; }
+      try{localStorage.removeItem(STEPUP_SKIP_KEY);}catch(e){}
+      hideSheet(); toast("✓ This phone stays signed in");
+    };
+    go.onclick=submit; inp.addEventListener('keydown',ev=>{ if(ev.key==='Enter') submit(); });
+    showSheet(); setTimeout(()=>{ try{inp.focus();}catch(e){} }, 60);
+  }catch(e){ /* optional — never block the app */ }
 }
 
 async function cloudLoadReps(){
@@ -5128,6 +5238,9 @@ function setSyncBadge(){
   const dot=document.getElementById('syncDot'), lbl=document.getElementById('syncLabel');
   if(!dot||!lbl) return;
   if(cloudOn){
+    // VDA126: signed out (the server ended this sign-in) — say so, whatever is waiting
+    if(_authLost){ dot.classList.remove('on'); dot.classList.add('wait');
+      lbl.textContent="Signed out — tap to sign in"+(DIRTY.size?" · "+DIRTY.size+" change"+(DIRTY.size===1?"":"s")+" kept on this phone":""); return; }
     // VDA124: anything not yet on the server is said plainly, with a count
     if(DIRTY.size){ dot.classList.remove('on'); dot.classList.add('wait');
       lbl.textContent="Team sync: "+DIRTY.size+" office"+(DIRTY.size===1?"":"s")+" waiting to send"+(lastSyncErr?" · retrying":"")+" — tap to send now"; return; }
@@ -5145,12 +5258,13 @@ function setSyncBadge(){
   }
   else { dot.classList.remove('on'); lbl.textContent="Team sync: off"; }
 }
-function openSync(){
-  document.getElementById('sheetTitle').textContent="Team Sync";
+function openSync(msg){
+  msg = (typeof msg === "string") ? msg : (_authLost ? "You've been signed out on this phone — sign in again to keep working." : "");   // VDA126: a click passes an event, not a message
+  document.getElementById('sheetTitle').textContent=(msg && !sbUser)?"Sign in":"Team Sync";
   const on=cloudOn;
   // The ~235 lines of Apps Script source that used to be pasted here are gone.
   // There is no script to deploy any more — the backend is Postgres.
-  document.getElementById('sheetBody').innerHTML=`
+  document.getElementById('sheetBody').innerHTML=`${(msg && !sbUser)?`<div id="sy_note" role="status" style="background:#fff6e5;border:1px solid #f0c674;color:#6b4300;border-radius:12px;padding:10px 12px;font-size:13.5px;line-height:1.5;margin-bottom:14px;">${esc(msg)}</div>`:''}
     <div style="font-size:13px;color:var(--ink-soft);line-height:1.55;margin-bottom:14px;">
       Connects this device to your team's Supabase database. Everyone sees the same offices, notes and visits, live — no polling, no spreadsheet. Leave blank to keep data only on this device.
     </div>
@@ -5220,11 +5334,15 @@ function openSync(){
       catch(err){ saveBtn.disabled=false; saveBtn.textContent="Connect & sign in"; setErr(err.message||"Sign-in failed"); return; }
     }
     saveBtn.disabled=true; saveBtn.textContent="Loading…";
+    _authLost=false;
+    const waiting=DIRTY.size;
     const pulled=await cloudPull(); cloudSubscribe(); cloudLoadReps();
     _loginLock=false;
+    await sessionBack();   // VDA126: what waited while signed out goes now
     rebuild(); render(); setSyncBadge(); hideSheet();
-    toast(pulled?("Signed in — "+DB.length.toLocaleString()+" offices loaded"):("⚠️ "+(lastSyncErr||"connected, but no data came back")));
+    toast(pulled?("Signed in — "+DB.length.toLocaleString()+" offices loaded"+(waiting?(DIRTY.size?" · "+DIRTY.size+" still sending":" · "+waiting+" waiting change"+(waiting===1?"":"s")+" sent"):"")):("⚠️ "+(lastSyncErr||"connected, but no data came back")));
     setTimeout(deepLinkRun, 600);   // VDA113: a dashboard link waiting on sign-in
+    setTimeout(()=>sbMaybeStepUp(true), 900);   // VDA126
   };
   const restoreBtn=document.getElementById('sy_restore');
   if(restoreBtn) restoreBtn.onclick=async()=>{
@@ -5237,7 +5355,7 @@ function openSync(){
     toast("Reloaded "+DB.length.toLocaleString()+" offices");
   };
   const outBtn=document.getElementById('sy_out');
-  if(outBtn) outBtn.onclick=async()=>{ cloudUnsubscribe(); await sbSignOut(); hideSheet(); toast("Signed out"); };
+  if(outBtn) outBtn.onclick=async()=>{ const done=await sbSignOut(); if(done){ toast("Signed out"); } };   // VDA126: the sign-in sheet stays open
   const nowBtn=document.getElementById('sy_now');
   if(nowBtn) nowBtn.onclick=async()=>{
     pulling=false; pushing=false;
@@ -5707,18 +5825,19 @@ async function deepLinkRun(){
     // mid-load), then check the session and show the login prompt if needed.
     if(!cloudOn){ await cloudInit(); }
     const user = cloudOn ? await sbSession() : null;
-    if(!user){ setSyncBadge(); openSync(); return; }   // no session -> open Team Sync (has login fields)
+    if(!user){ setSyncBadge(); openSync(DIRTY.size?("Sign in to send your "+DIRTY.size+" change"+(DIRTY.size===1?"":"s")+" waiting on this phone."):undefined); return; }   // no session -> open Team Sync (has login fields)
     // Actually pull. If it fails, DON'T swallow it silently (that's what left the
     // app showing 0/0/0/0 with no clue). Surface the reason and, if the session
     // is the problem, bounce back to the login screen so a fresh sign-in fixes it.
     let pulled=false;
     try{ pulled=await cloudPull(); }
     catch(e){ lastSyncErr=(e&&e.message)?e.message:String(e); }
-    if(!pulled && (lastSyncErr||"").match(/JWT|token|auth|session|expired|401|permission|row-level/i)){
-      // stale/expired session — force a clean re-login
-      try{ await sb.auth.signOut(); }catch(_){}
-      sbUser=null; showLogin("Your session expired — please sign in again."); setSyncBadge(); return;
+    if(!pulled && (_authLost || isAuthErr({message:lastSyncErr}))){
+      // VDA126: the server ended this sign-in. Ask again — this phone only, nothing waiting is touched.
+      if(!_authLost) onSessionLost();
+      setSyncBadge(); return;
     }
+    setTimeout(()=>sbMaybeStepUp(false), 2500);   // VDA126
     cloudSubscribe();
     cloudLoadReps();
     rebuild(); render();
