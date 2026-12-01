@@ -18,7 +18,7 @@
      running an old build can always find their way to the newest one. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://cdn.jsdelivr.net https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://maps.geoapify.com; connect-src 'self' https://hfzizrzqrneuciykpuez.supabase.co wss://hfzizrzqrneuciykpuez.supabase.co https://nominatim.openstreetmap.org https://api.geocod.io https://api.geoapify.com https://api.openrouteservice.org; frame-src https://www.google.com https://maps.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<title>Salesly VDA126 v126</title>
+<title>Salesly VDA127 v127</title>
 <script>
 /* VDA122: ask for the live version the moment the page opens, while the start screen is
    still up. A newer build reloads BEHIND the start screen (autoUpdate, below), so an update
@@ -1411,7 +1411,7 @@ async function loadViewport(bounds, opts){
         const {data,error}=await withTimeout(sb.rpc("get_offices_in_viewport_v3",{
           min_lng:sw.lng, min_lat:sw.lat, max_lng:ne.lng, max_lat:ne.lat, p_limit:VIEWPORT_LIMIT, p_fixed:wantFixed
         }), "loading offices");
-        if(error && /get_offices_in_viewport_v3|schema cache|Could not find the function|does not exist/i.test(error.message||"")) VP_V3=false;   // older database: use the original
+        if(error && !isAuthErr(error) && /schema cache|Could not find the function|does not exist/i.test(error.message||"")) VP_V3=false;   // older database: use the original (VDA127: a refusal for a lost sign-in is not "missing")
         else if(error) throw error;
         else {
           const d = typeof data==="string" ? JSON.parse(data||"{}") : (data||{});
@@ -1829,28 +1829,32 @@ function _showLogin_unused(msg){
   if(pw) pw.addEventListener('keydown',ev=>{ if(ev.key==='Enter') submit(); });
 }
 
-/* VDA126 — Keep this phone signed in when the dashboard asks for the two-step code. Supabase ends every
-   sign-in of yours that hasn't done the code whenever you enter it somewhere else; once this phone has done it
-   too, it stays. Only shown to people who have two-step login set up (admins today). "Not now" waits a week. */
+/* VDA126/127 — NEVER SIGNED OUT. Supabase ends every sign-in of yours that hasn't done the two-step code whenever
+   you enter the code somewhere else (the dashboard, or another copy of Salesly). A sign-in that HAS done the code is
+   left alone. So for anyone with two-step login set up, the code is part of signing in to Salesly: asked right after
+   the password, and again each time the app opens until it's done (no week-long "Not now" any more). Reps without
+   two-step login never see it. */
 const STEPUP_SKIP_KEY="salesly_stepup_skip";
 async function sbMaybeStepUp(fromSignIn){
   try{
     if(!cloudOn||!sb||!sb.auth||!sb.auth.mfa||_authLost||!sbUser) return;
-    if(!fromSignIn){ const t=+(localStorage.getItem(STEPUP_SKIP_KEY)||0); if(t && Date.now()-t<7*864e5) return; }
+    if(!fromSignIn && window.__stepupAskedThisOpen) return;   // VDA127: once per app open until it's done
     const {data}=await sb.auth.mfa.getAuthenticatorAssuranceLevel();
     if(!data || data.currentLevel==="aal2" || data.nextLevel!=="aal2") return;
     const {data:f}=await sb.auth.mfa.listFactors();
     const fac=(((f&&(f.totp||f.all))||[]).filter(x=>x.status==="verified"))[0];
     if(!fac) return;
-    if(document.body.classList.contains('sheet-open')) return;   // never cover something the rep is doing
+    if(document.body.classList.contains('sheet-open') && !fromSignIn){ setTimeout(()=>sbMaybeStepUp(false), 20000); return; }   // never cover something the rep is doing — ask a little later
+    window.__stepupAskedThisOpen=true;
     document.getElementById('sheetTitle').textContent="Stay signed in";
     document.getElementById('sheetBody').innerHTML=`
-      <div style="font-size:13.5px;line-height:1.55;color:var(--ink);margin-bottom:12px;">You use a 6-digit two-step code for the dashboard. Enter it here once and signing in to the dashboard won't sign this phone out any more.</div>
+      <div style="font-size:13.5px;line-height:1.55;color:var(--ink);margin-bottom:12px;">Enter the 6-digit code from your authenticator app — once, on this phone. After that, signing in to the dashboard can never sign Salesly out.</div>
+      <div style="font-size:12.5px;line-height:1.5;color:var(--ink-soft);margin:-4px 0 12px;">Until you do, entering your code on the dashboard signs this phone out. If Salesly is also open in Safari or as a second icon, it will ask there too.</div>
       <input id="su_code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456" style="width:100%;font-size:22px;letter-spacing:6px;text-align:center;padding:10px;border:1px solid var(--line);border-radius:12px;">
       <div id="su_err" style="color:var(--danger);font-size:12.5px;min-height:16px;margin:6px 0;"></div>
-      <div class="actions"><button class="btn btn-ghost" id="su_skip">Not now</button><button class="btn btn-primary" id="su_go">Verify</button></div>`;
+      <div class="actions"><button class="btn btn-ghost" id="su_skip">Later</button><button class="btn btn-primary" id="su_go">Verify</button></div>`;
     const go=document.getElementById('su_go'), inp=document.getElementById('su_code'), err=document.getElementById('su_err');
-    document.getElementById('su_skip').onclick=()=>{ try{localStorage.setItem(STEPUP_SKIP_KEY,String(Date.now()));}catch(e){} hideSheet(); };
+    document.getElementById('su_skip').onclick=()=>{ hideSheet(); toast("We'll ask again next time Salesly opens"); };
     const submit=async()=>{
       const code=(inp.value||"").replace(/\s+/g,"");
       if(!/^\d{6}$/.test(code)){ err.textContent="Enter the 6 digits from your authenticator app."; return; }
@@ -1864,6 +1868,8 @@ async function sbMaybeStepUp(fromSignIn){
     showSheet(); setTimeout(()=>{ try{inp.focus();}catch(e){} }, 60);
   }catch(e){ /* optional — never block the app */ }
 }
+
+document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible'){ window.__stepupAskedThisOpen=false; setTimeout(()=>sbMaybeStepUp(false), 3000); } });   // VDA127
 
 async function cloudLoadReps(){
   if(!cloudOn||!sb) return;
@@ -2328,9 +2334,10 @@ function startPinMove(id){
     document.body.appendChild(bar);
     document.getElementById('pinMoveCancel').onclick=()=>{ endPinMove(); openDetail(id); };
     document.getElementById('pinMoveSave').onclick=()=>{
-      const ll=m.getLatLng();
+      const ll=m.getLatLng(); const o0=officeById(id)||{};
       upsertLocal(id,{ lat:+ll.lat.toFixed(6), lng:+ll.lng.toFixed(6), pinLocked:true,
-                       pinMovedBy:meName()||'', pinMovedAt:new Date().toISOString() });
+                       pinMovedBy:meName()||'', pinMovedAt:new Date().toISOString(),
+                       visits:ensureVisitToday(o0.visits, lastColor(o0)), visited:true });   // VDA127: an adjustment is a visit
       endPinMove(); save(true); rebuild(); render(); openDetail(id);
       toast("📍 Pin moved — it will stay put through future syncs");
     };
@@ -2547,10 +2554,12 @@ async function releaseOffice(id){
 // up), we carry over the office's most recent status color, and we stamp the rep.
 // `visits` is the working array (newest-first); `prevColor` is the last color
 // before editing. Returns the (possibly extended) array.
+// VDA127: "today's visit" means MY visit today — another rep's visit to the same office isn't mine to add to
+function isMyVisit(v){ return !!v && (!v.uid || v.uid===myUid()) && (!v.rep || !meName() || v.rep===meName()); }
 function ensureVisitToday(visits, prevColor){
   const today=todayStr();
-  visits=Array.isArray(visits)?visits.slice():[];
-  if(visits.some(v=>v&&normDate(v.date)===today)) return visits;   // already logged today
+  visits=Array.isArray(visits)?visits.slice():parseVisits(visits);   // VDA127: stored text form too — never read it as "no visits"
+  if(visits.some(v=>v&&normDate(v.date)===today&&isMyVisit(v))) return visits;   // already logged today
   visits.unshift({date:today, color:(prevColor||""), note:"", rep:meName(), uid:myUid()});
   visits.sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:0);
   return visits;
@@ -4008,6 +4017,8 @@ function setOnboarding(id, field, on){
   // Was a read-modify-write against a diff-store, which is where the "toggling one
   // box clears the other" bugs came from. Now it's a one-field patch on a real row.
   const patch={}; patch[field]=val;
+  // VDA127: any change a rep makes to an office is a visit — logged for today (once per day)
+  patch.visits=ensureVisitToday(o.visits, lastColor(o)); patch.visited=true;
   upsertLocal(id, patch);
   save(true); rebuild();
   toast(val?(field==='starterKit'?'Starter Kit flagged':'Welcome Email flagged'):'Cleared',true);
@@ -4705,7 +4716,7 @@ function openForm(id, prefill){
           <button type="button" class="vcolorbtn" data-vc="red"><span class="vdot" style="background:${VCOLORS.red}"></span>Poor</button>
         </div>
         <textarea id="f_vnote" class="vnote vnote-area" rows="3" placeholder="Visit notes — who you met, what they said, next steps… No patient names or health details."></textarea>
-        <div class="dictate-hint">🎤 To talk instead of type, tap the box, then tap the mic on your keyboard. Your name and the date are stamped on the visit.</div>
+        <div class="dictate-hint">Type what happened and tap <b>Save</b> — it's logged as your visit for the date above. 🎤 To talk instead, tap the box, then the mic on your keyboard.</div>
         <div id="f_visitlist" class="visitlist"></div>
       </div>
     </div>
@@ -4769,7 +4780,7 @@ function openForm(id, prefill){
     }, {enableHighAccuracy:true, timeout:20000, maximumAge:0});
   };
   const cancelBtn=document.getElementById('f_cancel');
-  if(cancelBtn) cancelBtn.onclick=()=>{ if(id)openDetail(id); else hideSheet(); };
+  if(cancelBtn) cancelBtn.onclick=()=>{ if(!sheetCloseOk()) return; window.__slEditPending=null; if(id)openDetail(id); else hideSheet(); };
   // Visit history: editable working copy of {date,color,note}, newest first.
   let visits=parseVisits(o.visits);
   let pickColor="";
@@ -4801,23 +4812,52 @@ function openForm(id, prefill){
         renderVisits(); toast("Note updated — tap Save to keep it"); }; }; });
   };
   renderVisits();
-  const addBtn=document.getElementById('f_visitadd');
-  if(addBtn) addBtn.onclick=()=>{
-    const dEl=document.getElementById('f_visitdate'); const v=normDate(dEl?dEl.value:"");
-    if(!v){toast("Pick a date first");return;}
+  /* VDA127 — A VISIT NOTE IS NEVER DROPPED. A note typed in "Visit notes" only counted if "+ Log visit" was tapped
+     first; tapping Save read the rest of the form but not that box, so the note vanished and — with nothing else
+     changed — no visit was recorded at all (Jason, Dec 1: Dr. Partridge, Dr. Lorraca). Save now records whatever is
+     in the box (and a picked Good/Okay/Poor) as the visit for the chosen date, and keeps a note being edited on an
+     earlier visit. "+ Log visit" does the same and stays on the form. */
+  const commitPending=(fromSave)=>{
+    let changed=false;
+    // a note being edited on an earlier visit (its "Save note" not tapped)
+    visits.forEach((x,i)=>{ const ed=document.getElementById('vi_edit_'+i); if(!ed||ed.hidden) return;
+      const ta=ed.querySelector('textarea'); const t=ta?ta.value.trim():""; if(t!==(x.note||"")){ x.note=t; changed=true;
+        if(!x.rep&&meName()){ x.rep=meName(); x.uid=x.uid||myUid(); } } });
+    const dEl=document.getElementById('f_visitdate'); const v=normDate(dEl?dEl.value:"")||(fromSave?todayStr():"");
     const vnEl=document.getElementById('f_vnote'); const note=vnEl?vnEl.value.trim():"";
-    // one entry per date: update existing date's color/note, else add.
-    // Stamp the current rep so the team can see who logged each visit.
-    const ex=visits.find(x=>x.date===v);
-    if(ex){ ex.color=pickColor||ex.color; if(note)ex.note=note; if(!ex.rep&&meName())ex.rep=meName(); toast("Updated visit on "+fmtDate(v)); }
-    else { visits.push({date:v,color:pickColor,note,rep:meName(),uid:myUid()}); toast("Visit logged"+(meName()?(" by "+meName()):"")+" — tap Save to keep it"); }
+    if(!note && !pickColor){ return {changed, added:false}; }
+    if(!v){ toast("Pick a date first"); return {changed, added:false, blocked:true}; }
+    // one entry per rep per date: add to that day's visit (never overwrite what's already written), else a new one
+    const ex=visits.find(x=>x.date===v && (!x.uid || x.uid===myUid()) && (!x.rep || !meName() || x.rep===meName()));
+    if(ex){ ex.color=pickColor||ex.color;
+      if(note && !(ex.note||"").includes(note)) ex.note=ex.note?(ex.note+"\n"+note):note;
+      if(!ex.rep&&meName()){ ex.rep=meName(); ex.uid=ex.uid||myUid(); } }
+    else visits.push({date:v,color:pickColor,note,rep:meName(),uid:myUid()});
     visits.sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:0);
     pickColor=""; if(vcwrap) vcwrap.querySelectorAll('.vcolorbtn').forEach(x=>x.classList.remove('on'));
     if(vnEl) vnEl.value="";
+    return {changed:true, added:true, existed:!!ex, date:v};
+  };
+  window.__slEditPending=()=>{ const vn=document.getElementById('f_vnote'); return !!((vn&&vn.value.trim())||pickColor); };
+  const addBtn=document.getElementById('f_visitadd');
+  if(addBtn) addBtn.onclick=()=>{
+    const r=commitPending(false);
+    if(r.blocked) return;
+    if(!r.added){ // nothing typed or picked: still log a plain visit for the date, as before
+      const dEl=document.getElementById('f_visitdate'); const v=normDate(dEl?dEl.value:"");
+      if(!v){toast("Pick a date first");return;}
+      if(!visits.find(x=>x.date===v)){ visits.push({date:v,color:"",note:"",rep:meName(),uid:myUid()}); visits.sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:0); }
+      toast("Visit logged"+(meName()?(" by "+meName()):"")+" — tap Save to keep it");
+    } else toast((r.existed?"Added to the visit on ":"Visit logged for ")+fmtDate(r.date)+" — tap Save to keep it");
     renderVisits();
   };
   const saveBtn=document.getElementById('f_save');
-  if(saveBtn) saveBtn.onclick=function(){ this.disabled=true; saveForm(id,()=>scan,()=>visits,()=>activeState); };
+  if(saveBtn) saveBtn.onclick=function(){
+    const r=commitPending(true);
+    if(r.blocked) return;
+    window.__slEditPending=null;
+    this.disabled=true; saveForm(id,()=>scan,()=>visits,()=>activeState);
+  };
   showSheet();
 }
 
@@ -4906,7 +4946,7 @@ function quickNote(id){
   // VDA117: a quick note from the field IS a visit note — it goes on today's visit
   // (logged now if there isn't one), stamped with the rep, not into the office notes.
   const newVisits=ensureVisitToday(o.visits, lastColor(o)).map(v=>Object.assign({},v));
-  const t=newVisits.find(v=>normDate(v.date)===todayStr());
+  const t=newVisits.find(v=>normDate(v.date)===todayStr()&&isMyVisit(v));   // VDA127: my visit, not a teammate's
   if(t){ t.note=t.note?(t.note+"\n"+txt):txt; if(!t.rep&&meName()){ t.rep=meName(); t.uid=t.uid||myUid(); } }
   upsertLocal(id, {visited:true, visits:newVisits});
   save(true); rebuild(); render();
@@ -5577,6 +5617,13 @@ function showSheet(){
   var body=document.getElementById('sheetBody');
   if(body){ setTimeout(function(){ try{ body.scrollTop=0; }catch(e){} }, 0); }
 }
+// VDA127: closing the edit form by hand with a visit note typed but not saved asks first
+function sheetCloseOk(){
+  try{ if(typeof window.__slEditPending==="function" && document.getElementById('f_vnote') && window.__slEditPending())
+         return confirm("Your visit note isn't saved yet.\n\nOK = close without it · Cancel = go back and tap Save"); }catch(e){}
+  return true;
+}
+function hideSheetByHand(){ if(!sheetCloseOk()) return; window.__slEditPending=null; hideSheet(); }
 function hideSheet(){document.body.classList.remove('sheet-open');document.getElementById('sheetBg').classList.remove('show');document.getElementById('sheet').classList.remove('show');if(state.view==="map"&&mapObj){requestAnimationFrame(()=>{try{mapObj.invalidateSize(false);}catch(e){}});}}
 
 /* ---------- events ---------- */
@@ -5657,8 +5704,8 @@ function wire(){
   on('radMinus','click',()=>changeRadius(-1));
   on('radPlus','click',()=>changeRadius(1));
   on('btnEmail','click',()=>{hideSheet();setTimeout(emailCSV,200);});
-  on('sheetX','click',hideSheet);
-  on('sheetBg','click',hideSheet);
+  on('sheetX','click',hideSheetByHand);    // VDA127
+  on('sheetBg','click',hideSheetByHand);
   let st;
   on('search','input',e=>{clearTimeout(st);st=setTimeout(()=>{state.q=e.target.value.trim();render();},180);});
   on('filterbar','click',e=>{
