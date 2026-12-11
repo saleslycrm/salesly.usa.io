@@ -18,7 +18,7 @@
      running an old build can always find their way to the newest one. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://cdn.jsdelivr.net https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://maps.geoapify.com; connect-src 'self' https://hfzizrzqrneuciykpuez.supabase.co wss://hfzizrzqrneuciykpuez.supabase.co https://nominatim.openstreetmap.org https://api.geocod.io https://api.geoapify.com https://api.openrouteservice.org; frame-src https://www.google.com https://maps.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<title>Salesly VDA127 v127</title>
+<title>Salesly VDA128 v128</title>
 <script>
 /* VDA122: ask for the live version the moment the page opens, while the start screen is
    still up. A newer build reloads BEHIND the start screen (autoUpdate, below), so an update
@@ -1331,6 +1331,8 @@ function dbToApp(r){
     lab:r.lab||"", drs:r.drs||"", hours:r.hours||"",
     visitDay:r.visit_day||"", notes:r.notes||"",
     starterKit:r.starter_kit?"Yes":"", welcomeEmail:r.welcome_email?"Yes":"",
+    scannerProgram:r.scanner_program?"Yes":"",   // VDA128: the Scanner Program button — ticking it emails the team (DB trigger)
+    scannerProgramAt:r.scanner_program_at||"", scannerProgramBy:r.scanner_program_by||"",
     pricelist:r.pricelist||"",
     visits:r.visits||"",                       // parseVisits() unpacks this in rebuild()
     visited:!!(r.visits&&String(r.visits).trim()),
@@ -1367,6 +1369,7 @@ function appToDb(o){
     visit_day:o.visitDay||"", notes:o.notes||"",
     starter_kit:String(o.starterKit||"")==="Yes",
     welcome_email:String(o.welcomeEmail||"")==="Yes",
+    scanner_program:String(o.scannerProgram||"")==="Yes",   // VDA128
     pricelist:o.pricelist||"",
     visits:visitsToString(parseVisits(o.visits)),
     active:o.active!==false,
@@ -1606,7 +1609,7 @@ async function cloudPush(silent){
       county:"county",phone:"phone",email:"email",scanner:"scanner",lab:"lab",drs:"drs",hours:"hours",
       visitDay:"visit_day",notes:"notes",visits:"visits",active:"active",addedBy:"added_by",
       pinLocked:"pin_locked",pinMovedBy:"pin_moved_by",pinMovedAt:"pin_moved_at",
-      starterKit:"starter_kit",welcomeEmail:"welcome_email",pricelist:"pricelist"};
+      starterKit:"starter_kit",welcomeEmail:"welcome_email",scannerProgram:"scanner_program",pricelist:"pricelist"};
     for(let i=0;i<ids.length;i+=PUSH_BATCH){
       const batch=ids.slice(i,i+PUSH_BATCH), seq={};
       batch.forEach(id=>seq[id]=EDITSEQ[id]||0);
@@ -2071,7 +2074,7 @@ function doUndo(){ if(!undoStack.length){toast("Nothing to undo");return;} const
 function rebuild(){
   DB=[];
   _lastFollowKey="";
-  const TXT=["name","addr","city","zip","county","phone","email","scanner","lab","drs","hours","visitDay","notes","addedBy","starterKit","welcomeEmail","pricelist"];
+  const TXT=["name","addr","city","zip","county","phone","email","scanner","lab","drs","hours","visitDay","notes","addedBy","starterKit","welcomeEmail","scannerProgram","pricelist"];
   const norm=o=>{TXT.forEach(k=>{ if(o[k]==null)o[k]=""; else if(typeof o[k]!=="string")o[k]=String(o[k]); });
     if(!o.state||!String(o.state).trim()){ o.state=stateFromZip(o.zip); }
     // Deliberately NOT defaulting to a state here. Forcing "Illinois" made any
@@ -3472,6 +3475,7 @@ function popupHTML(o){
     <div class="popup-onbox">
       <label class="popup-onrow"><input type="checkbox" data-pop-kit="${esc(o.id)}" ${o.starterKit==='Yes'?'checked':''}> <span>Send Starter Kit</span></label>
       <label class="popup-onrow"><input type="checkbox" data-pop-welcome="${esc(o.id)}" ${o.welcomeEmail==='Yes'?'checked':''}> <span>Send Welcome Email</span></label>
+      <label class="popup-onrow" title="Ticking it emails the Scanner Program team about this office"><input type="checkbox" data-pop-scanner="${esc(o.id)}" ${o.scannerProgram==='Yes'?'checked':''}> <span>Scanner Program${scanFlagWho(o)}</span></label>
     </div>
     <div class="popup-row">
       <button class="popup-btn ghost" data-pop-view="${esc(o.id)}">View</button>
@@ -4007,8 +4011,16 @@ function wirePopup(e){
   const wel = el.querySelector('[data-pop-welcome]');
   if(kit) kit.onchange = function(){ setOnboarding(kit.getAttribute('data-pop-kit'),'starterKit',kit.checked); };
   if(wel) wel.onchange = function(){ setOnboarding(wel.getAttribute('data-pop-welcome'),'welcomeEmail',wel.checked); };
+  const scp = el.querySelector('[data-pop-scanner]');
+  if(scp) scp.onchange = function(){ setOnboarding(scp.getAttribute('data-pop-scanner'),'scannerProgram',scp.checked); };   // VDA128
 }
-// Set an onboarding flag (starterKit / welcomeEmail) on an office and save. Used by
+// VDA128: who flagged the Scanner Program, and when (the database stamps it)
+function scanFlagWho(o){
+  if(!o || o.scannerProgram!=='Yes' || !o.scannerProgramAt) return '';
+  const d=new Date(o.scannerProgramAt); if(isNaN(d)) return '';
+  return ` <small style="opacity:.7">· ${esc(o.scannerProgramBy?String(o.scannerProgramBy).split(' ')[0]+' · ':'')}${esc(d.toLocaleDateString('en-US',{month:'short',day:'numeric'}))}</small>`;
+}
+// Set an onboarding flag (starterKit / welcomeEmail / scannerProgram) on an office and save. Used by
 // the map popup checkboxes (the office form saves these via saveForm instead).
 function setOnboarding(id, field, on){
   if(!id) return;
@@ -4021,7 +4033,7 @@ function setOnboarding(id, field, on){
   patch.visits=ensureVisitToday(o.visits, lastColor(o)); patch.visited=true;
   upsertLocal(id, patch);
   save(true); rebuild();
-  toast(val?(field==='starterKit'?'Starter Kit flagged':'Welcome Email flagged'):'Cleared',true);
+  toast(val?(field==='starterKit'?'Starter Kit flagged':field==='scannerProgram'?'Scanner Program flagged — the team gets an email':'Welcome Email flagged'):'Cleared',true);
 }
 function refreshMap(filtered){
   buildMap();
@@ -4666,7 +4678,7 @@ function openDetail(id){
 function openForm(id, prefill){
   if(mapObj){try{mapObj.closePopup();}catch(e){}}
   const isNew=!id;
-  const o=isNew?{name:"",addr:"",city:"",zip:"",lat:"",lng:"",phone:"",email:"",scanner:"",lab:"",drs:"",hours:"",visitDay:"",notes:"",starterKit:"",welcomeEmail:"",pricelist:"",visits:[]}:officeById(id);
+  const o=isNew?{name:"",addr:"",city:"",zip:"",lat:"",lng:"",phone:"",email:"",scanner:"",lab:"",drs:"",hours:"",visitDay:"",notes:"",starterKit:"",welcomeEmail:"",scannerProgram:"",pricelist:"",visits:[]}:officeById(id);
   if(isNew && prefill){ if(prefill.lat!=null)o.lat=prefill.lat; if(prefill.lng!=null)o.lng=prefill.lng;
     if(prefill.addr)o.addr=prefill.addr; if(prefill.city)o.city=prefill.city; if(prefill.zip)o.zip=prefill.zip; }
   document.getElementById('sheetTitle').textContent=isNew?"Add Office":"Edit Office";
@@ -4724,6 +4736,7 @@ function openForm(id, prefill){
       <div class="onbox">
         <label class="onrow"><input type="checkbox" id="f_starterkit" ${o.starterKit==='Yes'?'checked':''}> <span>Send Starter Kit</span></label>
         <label class="onrow"><input type="checkbox" id="f_welcomeemail" ${o.welcomeEmail==='Yes'?'checked':''}> <span>Send Welcome Email</span></label>
+        <label class="onrow" title="Ticking it emails the Scanner Program team about this office"><input type="checkbox" id="f_scannerprogram" ${o.scannerProgram==='Yes'?'checked':''}> <span>Scanner Program${scanFlagWho(o)}</span></label>
         <div class="onrow onrow-pl">
           <span>Pricelist</span>
           <select id="f_pricelist" class="pl-select">
@@ -4889,6 +4902,7 @@ function saveForm(id,getScan,getVisits,getActive){
     visits,
     starterKit:(document.getElementById('f_starterkit')&&document.getElementById('f_starterkit').checked)?'Yes':'',
     welcomeEmail:(document.getElementById('f_welcomeemail')&&document.getElementById('f_welcomeemail').checked)?'Yes':'',
+    scannerProgram:(document.getElementById('f_scannerprogram')&&document.getElementById('f_scannerprogram').checked)?'Yes':'',   // VDA128
     pricelist:(function(){ const sel=document.getElementById('f_pricelist'); if(!sel)return ""; const v=sel.value; if(v==='Other'){ return g('f_pricelist_other'); } return v; })(),
     active:(getActive?getActive():true)};
   // AUTO-LOG A VISIT ON EDIT: if this is an existing office and the rep actually
@@ -4896,7 +4910,7 @@ function saveForm(id,getScan,getVisits,getActive){
   // record a visit dated today (carrying the last status color), so they don't
   // have to tap "Log visit". One per day max (ensureVisitToday guards that).
   if(id && existing){
-    const fields=["name","addr","city","zip","phone","email","scanner","lab","drs","hours","visitDay","notes","starterKit","welcomeEmail","pricelist"];
+    const fields=["name","addr","city","zip","phone","email","scanner","lab","drs","hours","visitDay","notes","starterKit","welcomeEmail","scannerProgram","pricelist"];
     const fieldChanged=fields.some(k=>String((data[k]==null?"":data[k]))!==String((existing[k]==null?"":existing[k])));
     const visitsChanged=visitsToString(visits)!==visitsToString(parseVisits(existing.visits));
     if(fieldChanged||visitsChanged){
