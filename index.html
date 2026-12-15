@@ -672,6 +672,18 @@ main{padding:var(--float) var(--float) calc(var(--safe-bottom) + 90px);}
 /* ── the map: a rounded glass-edged card under the top card ── */
 #mapview{margin:var(--float) var(--float) 0;border-radius:22px 22px 0 0;overflow:hidden;border:1px solid var(--glass-edge);border-bottom:0;
   box-shadow:0 0 0 1px var(--glass-line),0 -8px 30px -22px rgba(14,70,82,.35);isolation:isolate;}
+/* the map is a whole card (Dec 15): its rounded bottom, its buttons and the map credits end ABOVE the Add Office row, which
+   sits on its own above the iPhone home bar — nothing runs under the home bar or gets clipped by the screen's rounded corners */
+:root{--fab-h:52px;}
+#mapview{margin-bottom:calc(var(--safe-bottom) + 10px + var(--fab-h) + 10px);border-radius:22px;border-bottom:1px solid var(--glass-edge);
+  box-shadow:0 0 0 1px var(--glass-line),0 18px 36px -22px rgba(14,70,82,.42);}
+/* the buttons ride just above the map credits (two short lines on a phone) */
+#mapview .locate-btn{bottom:40px;}
+#mapview .route-btn,#mapview .nearby-toggle,#mapview .rad-ctrl{bottom:42px;}
+#mapview #clearRoute{bottom:98px !important;}
+#mapview .prox-banner{max-height:calc(100% - 8px - 104px);}
+#mapview .prox-banner.expanded{max-height:min(46%, calc(100% - 8px - 104px));}
+#mapview .leaflet-control-attribution{border-top-left-radius:8px;font-size:10px;line-height:1.35;}
 #map,.leaflet-container,.detail-map{background:#e4eef1;}
 #mapcount{background:rgba(16,44,52,.86);border:1px solid rgba(255,255,255,.14);}
 .locate-btn{background:rgba(255,255,255,.92);color:var(--teal-deep);border:1px solid var(--glass-edge);box-shadow:var(--shadow-lg);}
