@@ -7,7 +7,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<!-- VDA130 (Dec 22: the top bar loaded faded and cut off, with a white band at the bottom): on iOS 26 a Home Screen app that
+     draws under the status bar ("black-translucent") gets a blur over its top and a page shorter than the screen. "default" puts
+     the app below the status bar, full height. iOS reads this when the icon is added — remove the icon and add it again. -->
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Salesly">
 <meta name="theme-color" content="#eef6f7">
 <link rel="manifest" href="manifest.webmanifest">
@@ -18,7 +21,7 @@
      running an old build can always find their way to the newest one. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://cdn.jsdelivr.net https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://maps.geoapify.com; connect-src 'self' https://hfzizrzqrneuciykpuez.supabase.co wss://hfzizrzqrneuciykpuez.supabase.co https://nominatim.openstreetmap.org https://api.geocod.io https://api.geoapify.com https://api.openrouteservice.org; frame-src https://www.google.com https://maps.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<title>Salesly VDA129 v129</title>
+<title>Salesly VDA130 v130</title>
 <script>
 /* VDA122: ask for the live version the moment the page opens, while the start screen is
    still up. A newer build reloads BEHIND the start screen (autoUpdate, below), so an update
@@ -63,6 +66,7 @@
   --display:'Bricolage Grotesque',Georgia,serif;
   --mono:'IBM Plex Mono',ui-monospace,monospace;
   --safe-top:env(safe-area-inset-top,0px);
+  --edge-gap:min(env(safe-area-inset-top,0px),22px);   /* VDA130: an icon still drawing under the status bar keeps its title clear of iOS 26's blur */
   /* In a mobile-Chrome TAB, safe-area insets report 0, so bottom controls would
      collapse onto the screen edge — right under Chrome's bottom toolbar. Enforce a
      minimum floor so the Route/radius/Add-Office controls always clear it. In
@@ -588,16 +592,16 @@ body,#app{background:transparent;}
 .bg-flake .arm-in{stroke:#d9f3f5;stroke-width:1.5;}
 .bg-flake .vee{stroke:#3fc6d3;stroke-width:3.9;opacity:.55;}
 /* installed on the home screen, the clock and battery are white: give them a teal strip */
-body::before{content:'';position:fixed;top:0;left:0;right:0;height:var(--safe-top);background:linear-gradient(180deg,#0b5f69,#0d7480);z-index:30;pointer-events:none;}
+body::before{content:'';position:fixed;top:0;left:0;right:0;height:calc(var(--safe-top) + var(--edge-gap));background:linear-gradient(180deg,#0b5f69,#0d7480);z-index:30;pointer-events:none;}
 
 /* ── the top: name, sync, buttons, search and filters as ONE floating glass card ── */
-#app>header{margin:calc(var(--safe-top) + var(--float)) var(--float) 0;padding:12px 14px 10px;color:var(--ink);background:var(--glass-strong);
+#app>header{margin:calc(var(--safe-top) + var(--edge-gap) + var(--float)) var(--float) 0;padding:12px 14px 10px;color:var(--ink);background:var(--glass-strong);
   border:1px solid var(--glass-edge);border-bottom:0;border-radius:22px 22px 0 0;box-shadow:inset 0 1px 0 rgba(255,255,255,.95),0 0 0 1px var(--glass-line);}
 #app>#filterbar{margin:0 var(--float);padding:9px 12px 11px;background:var(--glass-strong);border:1px solid var(--glass-edge);border-top:1px solid var(--glass-line);
   border-radius:0 0 22px 22px;box-shadow:0 0 0 1px var(--glass-line),0 18px 36px -22px rgba(14,70,82,.42);position:relative;z-index:19;}
 body.hdr-collapsed #app>header{border-radius:22px;border-bottom:1px solid var(--glass-edge);padding-bottom:10px;box-shadow:inset 0 1px 0 rgba(255,255,255,.95),0 0 0 1px var(--glass-line),0 18px 36px -22px rgba(14,70,82,.42);}
-@media (max-height:850px){ #app>header{margin-top:calc(var(--safe-top) + 6px);padding:10px 12px 8px;} #app>#filterbar{padding:7px 10px 9px;} }
-@media (max-height:670px){ #app>header{margin-top:calc(var(--safe-top) + 5px);padding:8px 12px 7px;} }
+@media (max-height:850px){ #app>header{margin-top:calc(var(--safe-top) + var(--edge-gap) + 6px);padding:10px 12px 8px;} #app>#filterbar{padding:7px 10px 9px;} }
+@media (max-height:670px){ #app>header{margin-top:calc(var(--safe-top) + var(--edge-gap) + 5px);padding:8px 12px 7px;} }
 header h1{color:var(--ink);display:flex;align-items:center;gap:8px;}
 .h-flake{width:22px;height:22px;flex:none;}
 .h-flake .arm{stroke:#24bfcd;stroke-width:3.2;}
