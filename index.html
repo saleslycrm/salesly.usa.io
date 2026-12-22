@@ -21,7 +21,7 @@
      running an old build can always find their way to the newest one. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://cdn.jsdelivr.net https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://maps.geoapify.com; connect-src 'self' https://hfzizrzqrneuciykpuez.supabase.co wss://hfzizrzqrneuciykpuez.supabase.co https://nominatim.openstreetmap.org https://api.geocod.io https://api.geoapify.com https://api.openrouteservice.org; frame-src https://www.google.com https://maps.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<title>Salesly VDA130 v130</title>
+<title>Salesly VDA131 v131</title>
 <script>
 /* VDA122: ask for the live version the moment the page opens, while the start screen is
    still up. A newer build reloads BEHIND the start screen (autoUpdate, below), so an update
@@ -3557,6 +3557,7 @@ function popupHTML(o){
     <div class="popup-row">
       <button class="popup-btn ghost" data-pop-view="${esc(o.id)}">View</button>
       <button class="popup-btn ghost" data-pop-edit="${esc(o.id)}">Edit</button>
+      <button class="popup-btn ghost" data-pop-mail="${esc(o.id)}" title="Email a doctor at this office" style="white-space:nowrap;padding-left:4px;padding-right:4px;">✉ Email</button>
     </div>`;
 }
 /* One building's offices, as a list in a popup (VDA111). Tap a row for that
@@ -4081,6 +4082,8 @@ function wirePopup(e){
   const note = el.querySelector('[data-pop-note]');
   if(view) view.onclick = function(){ openDetail(view.getAttribute('data-pop-view')); };
   if(edit) edit.onclick = function(){ openForm(edit.getAttribute('data-pop-edit')); };
+  const mail = el.querySelector('[data-pop-mail]');   // VDA131: straight to "Email a doctor"
+  if(mail) mail.onclick = function(){ openDetail(mail.getAttribute('data-pop-mail'), {mail:true}); };
   if(note) note.onclick = function(){ quickNote(note.getAttribute('data-pop-note')); };
   const clm = el.querySelector('[data-claim]');
   if(clm) clm.onclick = function(){ const id=clm.getAttribute('data-claim'); try{mapObj.closePopup();}catch(e){} claimOffice(id); };
@@ -4700,7 +4703,7 @@ function mapGLink(o){
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery(o))}`;
 }
 
-function openDetail(id){
+function openDetail(id, opt){
   const o=officeById(id); if(!o)return;
   if(mapObj){try{mapObj.closePopup();}catch(e){}}
   document.getElementById('sheetTitle').textContent=o.name;
@@ -4751,6 +4754,8 @@ function openDetail(id){
     </div>`;
   showSheet();
   drMailLoad(o);   // VDA129
+  if(opt&&opt.mail) setTimeout(()=>{ const c=document.getElementById('drmCard'), b=document.getElementById('sheetBody');
+    if(c&&b){ try{ b.scrollTo({top:Math.max(0,c.offsetTop-b.offsetTop-8),behavior:'smooth'}); }catch(e){ b.scrollTop=Math.max(0,c.offsetTop-b.offsetTop-8); } } },380);
 }
 
 /* ── VDA129 (Dec 22: "when jason is typing into salesly per doctor to have the ability to enter in an email or email
@@ -4769,21 +4774,22 @@ function drMailNames(o){
   String(o.drs||"").split(/\s*(?:[;,/&\n]|\band\b)\s*/i).forEach(add);
   return out.slice(0,20);
 }
-function drMailCardHTML(o){
-  if(!drMailNames(o).length) return '';
+function drMailCardHTML(o){   // VDA131: shown for every office — a doctor can be typed in when none is named
   return `<div id="drmCard" data-oid="${esc(o.id)}" style="margin:12px 2px 6px;padding:10px 12px;border:1px solid var(--line,#dbe6e9);border-radius:12px;background:var(--surface,#fff);">
     <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-soft,#5c7179);">Email a doctor</div>
     <div id="drmBody" style="font-size:12.5px;color:#5c7179;margin-top:6px;">${(cloudOn&&sbUser)?'Loading…':'Sign in to see doctor emails.'}</div></div>`;
 }
-const DRM={ o:null, list:[], acct:undefined };
+const DRM={ o:null, list:[], acct:undefined, typed:[] };
 async function drMailLoad(o){
   const body=document.getElementById('drmBody'); if(!body||!cloudOn||!sb||!sbUser) return;
-  const names=drMailNames(o); DRM.o=o;
+  if(!DRM.o||DRM.o.id!==o.id) DRM.typed=[];
+  const names=drMailNames(o).concat((DRM.typed||[]).filter(t=>!drMailNames(o).some(n=>n.toLowerCase()===t.toLowerCase()))); DRM.o=o;
   if(!(await slIsGoogleSession())){
     body.innerHTML=`Sign in with Google to add doctor emails and email doctors from here. <button type="button" class="btn btn-ghost" id="drmGoogle" style="margin-top:8px;width:100%;">Sign in with Google</button>`;
     const g=document.getElementById('drmGoogle'); if(g) g.onclick=()=>slGsiStart(g, m=>toast(m));
     return;
   }
+  if(!names.length){ DRM.list=[]; drMailPaint(); return; }
   let res;
   try{ res=await sb.rpc("salesly_doctor_lookup",{p_state:o.state||"",p_names:names}); }catch(e){ res={error:e}; }
   if(!document.body.contains(body)) return;
@@ -4798,7 +4804,19 @@ async function drMailLoad(o){
 function drMailPaint(){
   const body=document.getElementById('drmBody'); if(!body) return;
   const o=DRM.o, rows=DRM.list;
-  if(!rows.length){ body.textContent="No doctors named for this office."; return; }
+  const addBox=`<div style="margin-top:${rows.length?'10px':'2px'};padding-top:${rows.length?'10px':'0'};border-top:${rows.length?'1px solid var(--line,#dbe6e9)':'0'};">
+      ${rows.length?'':'<div style="font-size:12.5px;color:#5c7179;margin-bottom:6px;">No doctor is named for this office yet. Type the doctor’s name to email them.</div>'}
+      <div style="display:flex;gap:6px;align-items:center;">
+        <input id="drmNewDr" type="text" autocapitalize="words" autocomplete="off" spellcheck="false" placeholder="${rows.length?'Another doctor — first and last name':'Doctor’s first and last name'}" style="flex:1;min-width:0;font-size:15px;padding:8px 10px;border:1px solid var(--line,#dbe6e9);border-radius:10px;">
+        <button type="button" class="btn btn-ghost" id="drmNewDrGo" style="flex:0 0 auto;width:auto;padding:8px 14px;">Add</button></div>
+      <div style="font-size:10.5px;color:#8a9ca3;margin-top:4px;">To keep the doctor on this office, also add them under Doctor(s) with Edit.</div></div>`;
+  const wireAdd=()=>{ const inp=document.getElementById('drmNewDr'), go=document.getElementById('drmNewDrGo'); if(!inp||!go) return;
+    const run=async()=>{ const n=String(inp.value||"").replace(/^\s*dr\.?\s+/i,"").replace(/\s+/g," ").trim();
+      if(n.split(" ").length<2){ toast("Type the doctor’s first and last name"); inp.focus(); return; }
+      if(DRM.list.some(d=>String(d.name||"").toLowerCase()===n.toLowerCase())){ inp.value=""; return; }
+      DRM.typed=(DRM.typed||[]).concat([n]); go.disabled=true; go.textContent="…"; await drMailLoad(o); };
+    go.onclick=run; inp.onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); run(); } }; };
+  if(!rows.length){ body.innerHTML=addBox; wireAdd(); return; }
   body.innerHTML=rows.map((d,i)=>`<div style="padding:8px 0;border-top:${i?'1px solid var(--line,#dbe6e9)':'0'};">
       <div style="display:flex;align-items:center;gap:8px;">
         <div style="flex:1;min-width:0;font-weight:700;font-size:14px;color:var(--ink,#12303a);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc('Dr. '+d.name)}</div>
@@ -4813,7 +4831,8 @@ function drMailPaint(){
       <div data-drm-form="${i}" hidden style="margin-top:8px;"><div style="display:flex;gap:6px;align-items:center;">
         <input type="email" inputmode="email" autocapitalize="off" spellcheck="false" placeholder="name@practice.com" style="flex:1;min-width:0;font-size:15px;padding:8px 10px;border:1px solid var(--line,#dbe6e9);border-radius:10px;">
         <button type="button" class="btn btn-primary" data-drm-save="${i}" style="flex:0 0 auto;width:auto;padding:8px 14px;">Save</button></div></div>
-    </div>`).join('')+`<div style="font-size:10.5px;color:#8a9ca3;margin-top:6px;">Emails here are the ones the dashboard has for each doctor — saved in the dashboard or here, or from their invoices.</div>`;
+    </div>`).join('')+`<div style="font-size:10.5px;color:#8a9ca3;margin-top:6px;">Emails here are the ones the dashboard has for each doctor — saved in the dashboard or here, or from their invoices.</div>`+addBox;
+  wireAdd();
   body.querySelectorAll('[data-drm-add]').forEach(b=>b.onclick=()=>{ const f=body.querySelector(`[data-drm-form="${b.dataset.drmAdd}"]`); if(!f) return; f.hidden=false; const inp=f.querySelector('input'); if(inp) inp.focus(); });
   body.querySelectorAll('[data-drm-save]').forEach(b=>b.onclick=async()=>{
     const i=+b.dataset.drmSave, d=DRM.list[i], f=body.querySelector(`[data-drm-form="${i}"]`), v=String(f.querySelector('input').value||"").trim().toLowerCase();
