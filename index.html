@@ -18,7 +18,7 @@
      running an old build can always find their way to the newest one. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://cdn.jsdelivr.net https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://maps.geoapify.com; connect-src 'self' https://hfzizrzqrneuciykpuez.supabase.co wss://hfzizrzqrneuciykpuez.supabase.co https://nominatim.openstreetmap.org https://api.geocod.io https://api.geoapify.com https://api.openrouteservice.org; frame-src https://www.google.com https://maps.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<title>Salesly VDA128 v128</title>
+<title>Salesly VDA129 v129</title>
 <script>
 /* VDA122: ask for the live version the moment the page opens, while the start screen is
    still up. A newer build reloads BEHIND the start screen (autoUpdate, below), so an update
@@ -1744,6 +1744,66 @@ async function cloudHeal(){ return; }
    session there IS no auth.uid(), so an un-signed-in app sees an empty database
    and every write is rejected. The app must sign in before it does anything. */
 let sbUser=null;
+/* VDA129 (Dec 22: "make the only login way the same as the dashboard with the @vitalitydentalarts.com gmail"): Salesly signs in
+   with Google only — the lab's Google account, like the dashboard. The email + password form shows only at ?signin=email
+   (the few logins still allowed a password) or when Google can't be reached. A Google sign-in also opens the dashboard's
+   doctor emails and "✉ Email" from here (they need the same sign-in the dashboard does). */
+const SL_GSI_DOMAIN="vitalitydentalarts.com";
+const SL_GSI_ONLY="Only @"+SL_GSI_DOMAIN+" Google accounts can sign in. Use your lab Google account.";
+let SL_GSI_ON=null, SL_GSI_RET=null;
+function slGsiCapture(){   // before the database library reads the address: a Google error, and the ?signin=email route
+  try{
+    const q=new URLSearchParams(location.search||"");
+    if(q.get("signin")==="email"){ sessionStorage.setItem("salesly_pw_route","1"); q.delete("signin");
+      history.replaceState(null,"",location.pathname+(q.toString()?"?"+q.toString():"")+location.hash); }
+    if(sessionStorage.getItem("salesly_google")!=="1") return;
+    const h=String(location.hash||"").replace(/^#/,""), sp=/(^|&)error(_description)?=/.test(h)?new URLSearchParams(h):new URLSearchParams(location.search||"");
+    const err=sp.get("error_description")||sp.get("error");
+    if(err){ SL_GSI_RET={err:String(err).slice(0,200), code:sp.get("error_code")||sp.get("error")||""};
+      sessionStorage.removeItem("salesly_google"); history.replaceState(null,"",location.pathname); }
+  }catch(e){}
+}
+const slPwRoute=()=>{ try{ return sessionStorage.getItem("salesly_pw_route")==="1"; }catch(e){ return false; } };
+async function slGsiAvailable(){   // is Google switched on in Supabase? (its public settings say)
+  if(SL_GSI_ON!==null) return SL_GSI_ON;
+  try{
+    if(!SB_URL||!SB_KEY) return false;
+    const ctl=new AbortController(), t=setTimeout(()=>ctl.abort(),8000);
+    const r=await fetch(SB_URL.replace(/\/+$/,"")+"/auth/v1/settings",{headers:{apikey:SB_KEY},signal:ctl.signal}); clearTimeout(t);
+    if(!r.ok) return false;
+    const j=await r.json(); SL_GSI_ON=!!(j&&j.external&&j.external.google);
+  }catch(e){ return false; }
+  return SL_GSI_ON;
+}
+async function slGsiStart(btn, setErr){
+  const fail=m=>{ try{sessionStorage.removeItem("salesly_google");}catch(e){} if(btn){btn.disabled=false;btn.textContent="Sign in with Google";} if(setErr) setErr(m); };
+  if(!sb){ await cloudInit(); }
+  if(!sb) return fail("Can't reach the database — check the connection settings below.");
+  if(btn){ btn.disabled=true; btn.textContent="Opening Google…"; }
+  try{ sessionStorage.setItem("salesly_google","1"); }catch(e){}
+  try{
+    const {error}=await sb.auth.signInWithOAuth({provider:"google",options:{redirectTo:location.origin+location.pathname,queryParams:{hd:SL_GSI_DOMAIN,prompt:"select_account"}}});
+    if(error) fail("Google sign-in didn't start: "+(error.message||error));
+  }catch(e){ fail("Google sign-in didn't start: "+((e&&e.message)||e)); }
+}
+function slGsiNoteText(){   // why the last Google sign-in didn't finish, once
+  if(!SL_GSI_RET||SL_GSI_RET.shown) return "";
+  SL_GSI_RET.shown=true;
+  const e=SL_GSI_RET.err, c=SL_GSI_RET.code;
+  return /database error|only @/i.test(e)?SL_GSI_ONLY
+    : /signup|not allowed/i.test(c+" "+e)?"That Google account doesn't have a Salesly login. Use your @"+SL_GSI_DOMAIN+" Google account, or ask an admin to add you."
+    : /access_denied/i.test(c)?"Google sign-in was cancelled."
+    : "Google sign-in didn't finish: "+e;
+}
+/* was this sign-in made with Google? (the sign-in token says how it was made) */
+async function slIsGoogleSession(){
+  try{
+    const {data}=await sb.auth.getSession(); const t=data&&data.session&&data.session.access_token; if(!t) return false;
+    const p=JSON.parse(atob(String(t).split(".")[1].replace(/-/g,"+").replace(/_/g,"/")));
+    const amr=Array.isArray(p.amr)?p.amr:[];
+    return amr.some(a=>a&&a.method==="oauth") && /@vitalitydentalarts\.com$/i.test(String(p.email||""));
+  }catch(e){ return false; }
+}
 /* VDA126 — A SIGN-IN THE SERVER HAS ENDED. Entering the two-step code on the dashboard logs out every other
    sign-in of that person that hasn't done the two-step code (Supabase does this by design), so a rep who also uses
    the dashboard found Salesly signed out the next time they opened it (Jason, Nov 30, 1:38 pm). The app didn't
@@ -1854,6 +1914,7 @@ async function sbMaybeStepUp(fromSignIn){
   try{
     if(!cloudOn||!sb||!sb.auth||!sb.auth.mfa||_authLost||!sbUser) return;
     if(!fromSignIn && window.__stepupAskedThisOpen) return;   // VDA127: once per app open until it's done
+    if(await slIsGoogleSession()) return;   // VDA129: a Google sign-in needs no code
     const {data}=await sb.auth.mfa.getAuthenticatorAssuranceLevel();
     if(!data || data.currentLevel==="aal2" || data.nextLevel!=="aal2") return;
     const {data:f}=await sb.auth.mfa.listFactors();
@@ -4655,6 +4716,7 @@ function openDetail(id){
     ${effStatus(o)?`<div style="margin:10px 2px 2px;display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;">${labChip(o)}<span style="font-size:11px;color:#5c7179;flex:1 1 100%;">Lab pipeline status — per doctor, updated by the daily import</span></div>`:''}
     ${claimBlockHTML(o,false)}
     ${doctorsCardHTML(o)}
+    ${drMailCardHTML(o)}
     ${offersCardHTML(o)}
     ${pinNoteHTML(o)}
     <div class="dgrid">
@@ -4684,6 +4746,155 @@ function openDetail(id){
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 6h18M8 6V4a2 2 0 012-2h4a2 2 0 012 2v2m2 0v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6"/></svg> Delete</button>
     </div>`;
   showSheet();
+  drMailLoad(o);   // VDA129
+}
+
+/* ── VDA129 (Dec 22: "when jason is typing into salesly per doctor to have the ability to enter in an email or email
+   directly from the sales app itself the doctor"): each doctor at the office — the lab's own (from the dashboard's sync) and
+   the ones typed under Doctor(s) — with the emails on file, "+ Add email" (saved where the dashboard keeps doctor emails,
+   so it shows in Doctor Detail too) and "✉ Email": written here, sent from your own Gmail (or the lab's email if your Gmail
+   isn't connected to the dashboard), and kept in the doctor's email history on the dashboard. Nothing sends until you
+   tap Send and say yes. Needs a Google sign-in, as the dashboard does. ── */
+const DRM_CRED=/^(dr|drs|dds|dmd|md|ms|msd|mds|pc|pa|pllc|llc|inc|phd|facp|fagd|magd|jr|sr|ii|iii)\.?$/i;
+const DRM_EMAIL=/^[^@\s,;]+@[^@\s,;]+\.[a-z]{2,}$/i;
+function drMailNames(o){
+  const out=[], seen=new Set();
+  const add=n=>{ n=String(n||"").replace(/^\s*dr\.?\s+/i,"").replace(/\s*,?\s*\b(dds|dmd|md|ms|msd|mds|pc|pa|pllc|phd)\b\.?/gi,"").replace(/\s+/g," ").trim();
+    if(!n||DRM_CRED.test(n)||n.length<2) return; const k=n.toLowerCase(); if(seen.has(k)) return; seen.add(k); out.push(n); };
+  try{ labDoctorFigures(o).forEach(d=>add(d.dr)); }catch(e){}
+  String(o.drs||"").split(/\s*(?:[;,/&\n]|\band\b)\s*/i).forEach(add);
+  return out.slice(0,20);
+}
+function drMailCardHTML(o){
+  if(!drMailNames(o).length) return '';
+  return `<div id="drmCard" data-oid="${esc(o.id)}" style="margin:12px 2px 6px;padding:10px 12px;border:1px solid var(--line,#dbe6e9);border-radius:12px;background:var(--surface,#fff);">
+    <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-soft,#5c7179);">Email a doctor</div>
+    <div id="drmBody" style="font-size:12.5px;color:#5c7179;margin-top:6px;">${(cloudOn&&sbUser)?'Loading…':'Sign in to see doctor emails.'}</div></div>`;
+}
+const DRM={ o:null, list:[], acct:undefined };
+async function drMailLoad(o){
+  const body=document.getElementById('drmBody'); if(!body||!cloudOn||!sb||!sbUser) return;
+  const names=drMailNames(o); DRM.o=o;
+  if(!(await slIsGoogleSession())){
+    body.innerHTML=`Sign in with Google to add doctor emails and email doctors from here. <button type="button" class="btn btn-ghost" id="drmGoogle" style="margin-top:8px;width:100%;">Sign in with Google</button>`;
+    const g=document.getElementById('drmGoogle'); if(g) g.onclick=()=>slGsiStart(g, m=>toast(m));
+    return;
+  }
+  let res;
+  try{ res=await sb.rpc("salesly_doctor_lookup",{p_state:o.state||"",p_names:names}); }catch(e){ res={error:e}; }
+  if(!document.body.contains(body)) return;
+  if(res.error||!Array.isArray(res.data)){
+    const m=String((res.error&&res.error.message)||"");
+    body.textContent=/admins only/i.test(m)?"Doctor emails are for admins signed in with Google.":"Couldn't load doctor emails"+(m?" — "+m:"")+".";
+    return;
+  }
+  DRM.list=res.data.filter(d=>names.some(n=>n.toLowerCase()===String(d.name||"").toLowerCase()));
+  drMailPaint();
+}
+function drMailPaint(){
+  const body=document.getElementById('drmBody'); if(!body) return;
+  const o=DRM.o, rows=DRM.list;
+  if(!rows.length){ body.textContent="No doctors named for this office."; return; }
+  body.innerHTML=rows.map((d,i)=>`<div style="padding:8px 0;border-top:${i?'1px solid var(--line,#dbe6e9)':'0'};">
+      <div style="display:flex;align-items:center;gap:8px;">
+        <div style="flex:1;min-width:0;font-weight:700;font-size:14px;color:var(--ink,#12303a);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc('Dr. '+d.name)}</div>
+        <button type="button" class="btn btn-primary" data-drm-mail="${i}" style="flex:0 0 auto;width:auto;padding:6px 12px;font-size:13px;">✉ Email</button>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">
+        ${(d.emails||[]).map(e=>`<span style="font-size:12px;padding:3px 9px;border-radius:999px;background:var(--teal-wash,#e6f4f5);color:var(--teal-deep,#0f6b74);word-break:break-all;">${esc(e)}</span>`).join('')}
+        ${d.dr_id?`<button type="button" data-drm-add="${i}" style="flex:0 0 auto;padding:3px 10px;font-size:12px;border:1px dashed var(--line,#c9d9dd);border-radius:999px;background:none;color:var(--teal-deep,#0f6b74);font-weight:600;cursor:pointer;">＋ Add email</button>`
+                 :`<span style="font-size:11.5px;color:#8a9ca3;">Add the first and last name under Doctor(s) to save an email for this doctor.</span>`}
+      </div>
+      ${(d.known||!d.dr_id)?'':`<div style="font-size:11px;color:#8a9ca3;margin-top:4px;">Not a lab customer yet — an email saved now is theirs once they send a case.</div>`}
+      <div data-drm-form="${i}" hidden style="margin-top:8px;"><div style="display:flex;gap:6px;align-items:center;">
+        <input type="email" inputmode="email" autocapitalize="off" spellcheck="false" placeholder="name@practice.com" style="flex:1;min-width:0;font-size:15px;padding:8px 10px;border:1px solid var(--line,#dbe6e9);border-radius:10px;">
+        <button type="button" class="btn btn-primary" data-drm-save="${i}" style="flex:0 0 auto;width:auto;padding:8px 14px;">Save</button></div></div>
+    </div>`).join('')+`<div style="font-size:10.5px;color:#8a9ca3;margin-top:6px;">Emails here are the ones the dashboard has for each doctor — saved in the dashboard or here, or from their invoices.</div>`;
+  body.querySelectorAll('[data-drm-add]').forEach(b=>b.onclick=()=>{ const f=body.querySelector(`[data-drm-form="${b.dataset.drmAdd}"]`); if(!f) return; f.hidden=false; const inp=f.querySelector('input'); if(inp) inp.focus(); });
+  body.querySelectorAll('[data-drm-save]').forEach(b=>b.onclick=async()=>{
+    const i=+b.dataset.drmSave, d=DRM.list[i], f=body.querySelector(`[data-drm-form="${i}"]`), v=String(f.querySelector('input').value||"").trim().toLowerCase();
+    if(!DRM_EMAIL.test(v)){ toast("Check the email address"); return; }
+    b.disabled=true; b.textContent="Saving…";
+    const ok=await drMailSave(d, v); b.disabled=false; b.textContent="Save";
+    if(ok){ if(!(d.emails||[]).includes(v)) d.emails=(d.emails||[]).concat([v]); drMailPaint(); toast("Saved — it shows in the dashboard's Doctor Detail too"); }
+  });
+  body.querySelectorAll('[data-drm-mail]').forEach(b=>b.onclick=()=>drMailCompose(DRM.list[+b.dataset.drmMail]));
+}
+async function drMailSave(d, v){   // where the dashboard keeps doctor emails (a hidden one comes back)
+  if(!d||!d.dr_id) return false;
+  try{
+    const {data:ex,error:e1}=await sb.from("doctor_contacts").select("id,value,hidden").eq("dr_id",d.dr_id).eq("kind","email");
+    if(e1) throw e1;
+    const hit=(ex||[]).find(r=>String(r.value||"").trim().toLowerCase()===v);
+    if(hit){ if(hit.hidden){ const {error}=await sb.from("doctor_contacts").update({hidden:false}).eq("id",hit.id); if(error) throw error; } return true; }
+    const {error}=await sb.from("doctor_contacts").insert({dr_id:d.dr_id,kind:"email",value:v,label:"Salesly"});
+    if(error) throw error;
+    return true;
+  }catch(e){ toast("Couldn't save the email: "+((e&&e.message)||e)); return false; }
+}
+async function drMailAcct(){   // your Gmail as the dashboard has it connected (or none)
+  if(DRM.acct!==undefined) return DRM.acct;
+  try{ const {data}=await sb.from("gmail_accounts").select("email,status,signature").eq("owner_id",sbUser.id).maybeSingle(); DRM.acct=(data&&data.status==="ok")?data:null; }
+  catch(e){ DRM.acct=null; }
+  return DRM.acct;
+}
+async function drMailMyName(){   // your name as the lab has it (for the sign-off when your Gmail has no signature)
+  if(DRM.myName) return DRM.myName;
+  try{ const {data}=await sb.from("reps").select("name").eq("id",sbUser.id).maybeSingle(); if(data&&data.name) DRM.myName=String(data.name).trim(); }catch(e){}
+  if(!DRM.myName){ const em=String((sbUser&&sbUser.email)||"").toLowerCase(), r=(REPS||[]).find(x=>String(x.email||"").toLowerCase()===em); DRM.myName=(r&&r.name)||(ME&&ME.name)||em.split("@")[0]; }
+  return DRM.myName;
+}
+async function drMailInvoke(fn, body){
+  try{
+    const {data,error}=await sb.functions.invoke(fn,{body});
+    if(error){ let msg=error.message||String(error); try{ const j=await error.context.json(); msg=j.error||msg; }catch(e){} return {error:msg}; }
+    if(data && data.ok===false) return {error:data.error||"failed"};
+    return {data};
+  }catch(e){ return {error:String((e&&e.message)||e)}; }
+}
+async function drMailCompose(d){
+  if(!d) return;
+  const o=DRM.o||{}, acct=await drMailAcct(), myName=await drMailMyName();
+  const opts=[...(d.emails||[])]; const oe=String(o.email||"").trim().toLowerCase(); if(DRM_EMAIL.test(oe)&&!opts.includes(oe)) opts.push(oe);
+  const last=String(d.name||"").trim().split(/\s+/).slice(-1)[0]||"";
+  const old=document.getElementById('drmOv'); if(old) old.remove();
+  const ov=document.createElement('div'); ov.id='drmOv';
+  ov.style.cssText='position:fixed;inset:0;z-index:5000;background:rgba(10,30,36,.45);display:flex;align-items:flex-end;justify-content:center;';
+  ov.innerHTML=`<div role="dialog" aria-modal="true" aria-label="Email Dr. ${esc(d.name)}" style="background:#fff;color:var(--ink,#12303a);width:100%;max-width:560px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom));box-shadow:0 -8px 30px rgba(0,0,0,.18);">
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;"><div style="flex:1;min-width:0;font-weight:800;font-size:17px;">Email Dr. ${esc(d.name)}</div><button type="button" id="drmX" aria-label="Close" style="flex:0 0 auto;width:34px;height:34px;border-radius:50%;border:1px solid var(--line,#dbe6e9);background:#fff;font-size:16px;line-height:1;cursor:pointer;">✕</button></div>
+    <div class="fld"><label>To</label>
+      ${opts.length?`<select id="drmTo" style="width:100%;font-size:15px;padding:8px;">${opts.map(e=>`<option value="${esc(e)}">${esc(e)}</option>`).join('')}<option value="">Another address…</option></select>`:''}
+      <input id="drmToNew" type="email" inputmode="email" autocapitalize="off" spellcheck="false" placeholder="name@practice.com" ${opts.length?'hidden':''} style="width:100%;font-size:15px;padding:8px 10px;margin-top:6px;">
+      ${d.dr_id?`<div id="drmKeepRow" ${opts.length?'hidden':''} style="margin-top:6px;"><div style="display:flex;gap:8px;align-items:center;font-size:13px;"><input type="checkbox" id="drmKeep" checked style="width:18px;height:18px;flex:0 0 auto;margin:0;"><span>Save this address for Dr. ${esc(d.name)}</span></div></div>`:''}</div>
+    <div class="fld"><label>Subject</label><input id="drmSubj" style="width:100%;font-size:15px;padding:8px 10px;" value="${esc('Checking in — Vitality Dental Arts')}"></div>
+    <div class="fld"><label>Message</label><textarea id="drmText" rows="8" style="width:100%;font-size:15px;padding:8px 10px;line-height:1.45;">${esc('Hi Dr. '+last+',\n\n')}</textarea>
+      <div style="font-size:11.5px;color:#8a9ca3;margin-top:4px;">${acct?(acct.signature?'Your Gmail signature is added at the end.':'Your name and the lab’s are added at the end.')+' Sent from '+esc(acct.email)+'.':'Your Gmail isn’t connected to the dashboard, so this goes from the lab’s email with your name on it; replies come to you.'}</div></div>
+    <div id="drmErr" style="color:var(--danger);font-size:12.5px;min-height:16px;margin:4px 0;"></div>
+    <div class="actions"><button type="button" class="btn btn-ghost" id="drmCancel">Cancel</button><button type="button" class="btn btn-primary" id="drmSend">Send</button></div></div>`;
+  document.body.appendChild(ov);
+  const $=id=>document.getElementById(id), close=()=>ov.remove();
+  $('drmX').onclick=close; $('drmCancel').onclick=close; ov.addEventListener('click',e=>{ if(e.target===ov) close(); });
+  const sel=$('drmTo'); if(sel) sel.onchange=()=>{ const other=!sel.value; $('drmToNew').hidden=!other; const kr=$('drmKeepRow'); if(kr) kr.hidden=!other; if(other) $('drmToNew').focus(); };
+  setTimeout(()=>{ const t=$('drmText'); if(t){ t.focus(); t.setSelectionRange(t.value.length,t.value.length); } },60);
+  $('drmSend').onclick=async()=>{
+    const err=m=>{ $('drmErr').textContent=m||""; };
+    const to=String((sel&&sel.value)||$('drmToNew').value||"").trim().toLowerCase(), subject=String($('drmSubj').value||"").trim();
+    let text=String($('drmText').value||"").replace(/\s+$/,"");
+    if(!DRM_EMAIL.test(to)) return err("Check the email address.");
+    if(!subject) return err("Add a subject.");
+    if(!text.replace(/^hi dr\.?\s+\S*,?/i,"").trim()) return err("Write the message first.");
+    if(!confirm("Send this email to "+to+(acct?" from "+acct.email:" from the lab's email")+"?")) return;
+    const btn=$('drmSend'); btn.disabled=true; btn.textContent="Sending…"; err("");
+    const isNew=!(d.emails||[]).includes(to), keep=$('drmKeep');
+    if(isNew && d.dr_id && keep && keep.checked && !(sel&&sel.value)){ if(await drMailSave(d,to)) d.emails=(d.emails||[]).concat([to]); }
+    const payload={to, subject, dr_id:d.dr_id||null, dr_name:'Dr. '+d.name, practice:o.name||null};
+    let r;
+    if(acct){ r=await drMailInvoke('gmail-send',{...payload, text:text+(acct.signature?'':'\n\n'+[myName,'Vitality Dental Arts'].filter(Boolean).join('\n'))});
+      if(r.error==='not_connected'){ DRM.acct=null; r=await drMailInvoke('outreach-send',{...payload, text}); } }
+    else r=await drMailInvoke('outreach-send',{...payload, text});
+    if(r.error){ btn.disabled=false; btn.textContent="Send"; return err("Not sent: "+r.error); }
+    close(); toast("Sent to "+to+" — it's in Dr. "+d.name+"'s email history on the dashboard"); drMailPaint();
+  };
 }
 
 /* ---------- edit / add form ---------- */
@@ -5348,13 +5559,16 @@ function openSync(msg){
       <div style="font-size:11px;color:var(--ink-soft);margin-top:5px;line-height:1.5;">With a key, dropped pins get exact house numbers from Geocodio (2,500 free/day). Without one, addresses are approximate.</div></div>
     ${sbUser?`<div style="font-size:13px;color:var(--green);margin:10px 0;font-family:var(--mono);">● Signed in as ${esc(sbUser.email||'')}</div>`:`
     <div style="border-top:1px solid var(--line);margin:14px 0 10px;padding-top:12px;font-size:12px;color:var(--ink);font-weight:700;">Your login</div>
+    <button type="button" class="btn btn-primary" id="sy_google" style="width:100%;">Sign in with Google</button>
+    <div id="sy_ghint" style="font-size:12.5px;color:var(--ink-soft);margin:7px 0 4px;text-align:center;">Use your @${SL_GSI_DOMAIN} Google account.</div>
+    <div id="sy_pwbox" ${slPwRoute()?'':'hidden'}>
     <div class="fld"><label>Email</label>
       <input id="sy_email" type="email" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="you@vitalitydentalarts.com"></div>
     <div class="fld"><label>Password</label>
-      <input id="sy_pw" type="password" autocomplete="current-password" placeholder="••••••••"></div>`}
+      <input id="sy_pw" type="password" autocomplete="current-password" placeholder="••••••••"></div></div>`}
     <div class="actions" style="margin-top:2px;">
       <button class="btn btn-ghost" id="sy_off">Turn off</button>
-      <button class="btn btn-primary" id="sy_save">${sbUser?'Save &amp; sync':'Connect &amp; sign in'}</button>
+      <button class="btn ${sbUser?'btn-primary':'btn-ghost'}" id="sy_save">${sbUser?'Save &amp; sync':(slPwRoute()?'Connect &amp; sign in':'Save connection')}</button>
     </div>
     <div id="sy_err" style="color:var(--danger);font-size:12.5px;margin-top:9px;min-height:16px;"></div>
     ${on?`<button class="btn btn-ghost" id="sy_now" style="width:100%;margin-top:9px;">↻ Sync now</button>`:``}
@@ -5374,6 +5588,22 @@ function openSync(msg){
       </div>
       <div style="font-size:11.5px;color:var(--amber);margin-top:8px;">Visits write to the append-only <b>visit_log</b> table. Nothing in the app can delete a logged visit — deleting an office just marks it inactive.</div>
     </details>`;
+  // VDA129: Google sign-in (and the email form only when it's asked for, or Google can't be reached)
+  { const gb=document.getElementById('sy_google'), pwb=document.getElementById('sy_pwbox'), gh=document.getElementById('sy_ghint'), er=document.getElementById('sy_err');
+    const note=slGsiNoteText(); if(note && er) er.textContent=note;
+    if(gb){
+      gb.onclick=async()=>{
+        const uEl=document.getElementById('sy_url'), tEl=document.getElementById('sy_token');
+        const u=uEl?uEl.value.trim():"", tok=tEl?tEl.value.trim():"";
+        if(u && tok && (u.replace(/\/+$/,"")!==SB_URL || tok!==SB_KEY)){ cloudSaveConfig(u,tok); cloudUnsubscribe(); await cloudInit(); }
+        await slGsiStart(gb, m=>{ if(er) er.textContent=m||""; });
+      };
+      slGsiAvailable().then(on=>{
+        if(!document.body.contains(gb)) return;
+        if(!on){ gb.hidden=true; if(gh) gh.hidden=true; if(pwb) pwb.hidden=false;
+          const sv=document.getElementById('sy_save'); if(sv){ sv.className='btn btn-primary'; sv.textContent='Connect & sign in'; } }
+      });
+    } }
   const saveBtn=document.getElementById('sy_save');
   if(saveBtn) saveBtn.onclick=async()=>{
     const uEl=document.getElementById('sy_url'); const u=uEl?uEl.value.trim():"";
@@ -5393,6 +5623,8 @@ function openSync(msg){
     let user=await sbSession();
     if(!user){
       const eEl=document.getElementById('sy_email'); const pEl=document.getElementById('sy_pw');
+      const pwBox=document.getElementById('sy_pwbox');
+      if(pwBox && pwBox.hidden){ setErr("Connected — now tap “Sign in with Google” above."); return; }   // VDA129
       const email=eEl?eEl.value.trim():""; const pw=pEl?pEl.value:"";
       if(!email||!pw){ setErr("Enter your email and password to sign in."); return; }
       saveBtn.disabled=true; saveBtn.textContent="Signing in…";
@@ -5842,6 +6074,7 @@ async function deepLinkRun(){
 }
 
 (async function init(){
+  slGsiCapture();                  // VDA129: before the database library reads the address
   deepLinkCapture();               // VDA113: a link from the dashboard, if any
   load();
   loadReps(); loadMe();           // rep registry + this device's identity
