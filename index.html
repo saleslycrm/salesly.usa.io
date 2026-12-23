@@ -21,7 +21,7 @@
      running an old build can always find their way to the newest one. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://cdn.jsdelivr.net https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://maps.geoapify.com; connect-src 'self' https://hfzizrzqrneuciykpuez.supabase.co wss://hfzizrzqrneuciykpuez.supabase.co https://nominatim.openstreetmap.org https://api.geocod.io https://api.geoapify.com https://api.openrouteservice.org; frame-src https://www.google.com https://maps.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<title>Salesly VDA131 v131</title>
+<title>Salesly VDA132 v132</title>
 <script>
 /* VDA122: ask for the live version the moment the page opens, while the start screen is
    still up. A newer build reloads BEHIND the start screen (autoUpdate, below), so an update
@@ -317,6 +317,9 @@ body.cal-view .fab{display:none;}
 .pl-other{width:100%;margin-top:8px;padding:9px 11px;border:1px solid var(--line-strong);border-radius:9px;font-family:var(--sans);font-size:14px;box-sizing:border-box;}
 .popup-onbox{display:flex;flex-direction:column;gap:7px;margin:2px 0 8px;padding:8px 10px;background:var(--teal-wash);border-radius:9px;}
 .popup-onrow{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink);cursor:pointer;}
+/* VDA132: Private Practice */
+.pp-chip{display:inline-block;vertical-align:middle;font-size:10.5px;font-weight:700;letter-spacing:.02em;padding:1px 7px;border-radius:999px;background:#e6f4f5;color:#0f6b74;border:1px solid #bfe3e6;}
+.popup-onrow.pp-row{padding-bottom:5px;margin-bottom:3px;border-bottom:1px dashed var(--line,#dbe6e9);}
 .popup-onrow input[type=checkbox]{width:17px;height:17px;accent-color:var(--teal-deep);flex:0 0 auto;}
 .stat{flex:1;text-align:center;padding:9px 4px;border-right:1px solid var(--line);}
 .stat:last-child{border-right:none;}
@@ -1349,6 +1352,7 @@ function dbToApp(r){
     starterKit:r.starter_kit?"Yes":"", welcomeEmail:r.welcome_email?"Yes":"",
     scannerProgram:r.scanner_program?"Yes":"",   // VDA128: the Scanner Program button — ticking it emails the team (DB trigger)
     scannerProgramAt:r.scanner_program_at||"", scannerProgramBy:r.scanner_program_by||"",
+    privatePractice:r.private_practice?"Yes":"",   // VDA132: a rep marked it a private practice
     pricelist:r.pricelist||"",
     visits:r.visits||"",                       // parseVisits() unpacks this in rebuild()
     visited:!!(r.visits&&String(r.visits).trim()),
@@ -1386,6 +1390,7 @@ function appToDb(o){
     starter_kit:String(o.starterKit||"")==="Yes",
     welcome_email:String(o.welcomeEmail||"")==="Yes",
     scanner_program:String(o.scannerProgram||"")==="Yes",   // VDA128
+    private_practice:String(o.privatePractice||"")==="Yes"?true:null,   // VDA132 (unmarked = empty, so a merge keeps the other copy's mark)
     pricelist:o.pricelist||"",
     visits:visitsToString(parseVisits(o.visits)),
     active:o.active!==false,
@@ -1472,6 +1477,15 @@ async function loadViewport(bounds, opts){
         const byId={}; (cl||[]).forEach(c=>byId[String(c.id)]=c);
         rows.forEach(r=>{ const c=byId[String(r.id)]; if(c) Object.assign(r,c); });
       }catch(e){ /* claims show on the next pull */ }
+    }
+    if(rows.length && !("private_practice" in rows[0] && "scanner_program" in rows[0])){   // VDA132: the marks, for a database answer that doesn't carry them
+      try{
+        const {data:mk,error:me}=await withTimeout(sb.from("offices")
+          .select("id,private_practice,scanner_program,scanner_program_at,scanner_program_by")
+          .or("private_practice.eq.true,scanner_program.eq.true").limit(5000), "loading marks", 12000);
+        if(!me){ const byId={}; (mk||[]).forEach(c=>byId[String(c.id)]=c);
+          rows.forEach(r=>{ const c=byId[String(r.id)]; if(c) Object.assign(r,c); }); }
+      }catch(e){ /* the marks show on the next pull */ }
     }
     if(rows.length && !("pin_locked" in rows[0])){
       try{
@@ -1625,7 +1639,7 @@ async function cloudPush(silent){
       county:"county",phone:"phone",email:"email",scanner:"scanner",lab:"lab",drs:"drs",hours:"hours",
       visitDay:"visit_day",notes:"notes",visits:"visits",active:"active",addedBy:"added_by",
       pinLocked:"pin_locked",pinMovedBy:"pin_moved_by",pinMovedAt:"pin_moved_at",
-      starterKit:"starter_kit",welcomeEmail:"welcome_email",scannerProgram:"scanner_program",pricelist:"pricelist"};
+      starterKit:"starter_kit",welcomeEmail:"welcome_email",scannerProgram:"scanner_program",privatePractice:"private_practice",pricelist:"pricelist"};
     for(let i=0;i<ids.length;i+=PUSH_BATCH){
       const batch=ids.slice(i,i+PUSH_BATCH), seq={};
       batch.forEach(id=>seq[id]=EDITSEQ[id]||0);
@@ -2151,7 +2165,7 @@ function doUndo(){ if(!undoStack.length){toast("Nothing to undo");return;} const
 function rebuild(){
   DB=[];
   _lastFollowKey="";
-  const TXT=["name","addr","city","zip","county","phone","email","scanner","lab","drs","hours","visitDay","notes","addedBy","starterKit","welcomeEmail","scannerProgram","pricelist"];
+  const TXT=["name","addr","city","zip","county","phone","email","scanner","lab","drs","hours","visitDay","notes","addedBy","starterKit","welcomeEmail","scannerProgram","privatePractice","pricelist"];
   const norm=o=>{TXT.forEach(k=>{ if(o[k]==null)o[k]=""; else if(typeof o[k]!=="string")o[k]=String(o[k]); });
     if(!o.state||!String(o.state).trim()){ o.state=stateFromZip(o.zip); }
     // Deliberately NOT defaulting to a state here. Forcing "Illinois" made any
@@ -2686,6 +2700,7 @@ function secondaryPass(o){
   for(const f of fs){
     if(f==="scanner"&&!(o.scanner&&o.scanner!=="None"&&o.scanner!==""))return false;
     if(f==="notes"&&!stripLab(o.notes))return false;
+    if(f==="private"&&o.privatePractice!=="Yes")return false;   // VDA132
     if(f==="custom"&&(o.seed||isImport(o)))return false;
     if(f==="d7"&&!(lastVisit(o)&&daysAgo(lastVisit(o))<=7))return false;
     if(f==="d30"&&!(lastVisit(o)&&daysAgo(lastVisit(o))<=30))return false;
@@ -2894,6 +2909,7 @@ function renderInner(){
         drawer.innerHTML=`
           <button class="subchip${on('scanner')}" data-f="scanner">Has scanner</button>
           <button class="subchip${on('notes')}" data-f="notes">Has notes</button>
+          <button class="subchip${on('private')}" data-f="private">Private practice</button>
           <button class="subchip${on('custom')}" data-f="custom">My added</button>
           <span class="moredivide"></span>
           <button class="subchip${on('d7')}" data-f="d7">Last 7 days</button>
@@ -3538,7 +3554,7 @@ function popupHTML(o){
   const noteBlock = cleanNotes
     ? `<div class="popup-note"><div class="pnl">Notes</div>${esc(cleanNotes)}</div>`
     : '';
-  return `<div class="popup-nm">${goldMarkSL(o)}${esc(o.name)} ${quietMarkSL(o)}</div>
+  return `<div class="popup-nm">${goldMarkSL(o)}${esc(o.name)} ${quietMarkSL(o)}${o.privatePractice==='Yes'?' <span class="pp-chip">Private</span>':''}</div>
     <a class="popup-ad" href="${mapAppleLink(o)}" target="_blank" rel="noopener" style="text-decoration:none;display:block;">${esc(o.addr)}, ${esc(o.city)}</a>
     ${dist}
     ${effStatus(o)?`<div style="margin:2px 0 4px;">${labChip(o)}</div>`:''}
@@ -3550,6 +3566,7 @@ function popupHTML(o){
     <textarea class="popup-quick" id="pq_${esc(o.id)}" placeholder="Add a note to today’s visit… (no patient names or health details)"></textarea>
     <button class="popup-btn add" data-pop-note="${esc(o.id)}" style="margin-bottom:6px;">Save note</button>
     <div class="popup-onbox">
+      <label class="popup-onrow pp-row"><input type="checkbox" data-pop-private="${esc(o.id)}" ${o.privatePractice==='Yes'?'checked':''}> <span>Private Practice</span></label>
       <label class="popup-onrow"><input type="checkbox" data-pop-kit="${esc(o.id)}" ${o.starterKit==='Yes'?'checked':''}> <span>Send Starter Kit</span></label>
       <label class="popup-onrow"><input type="checkbox" data-pop-welcome="${esc(o.id)}" ${o.welcomeEmail==='Yes'?'checked':''}> <span>Send Welcome Email</span></label>
       <label class="popup-onrow" title="Ticking it emails the Scanner Program team about this office"><input type="checkbox" data-pop-scanner="${esc(o.id)}" ${o.scannerProgram==='Yes'?'checked':''}> <span>Scanner Program${scanFlagWho(o)}</span></label>
@@ -4093,6 +4110,8 @@ function wirePopup(e){
   if(wel) wel.onchange = function(){ setOnboarding(wel.getAttribute('data-pop-welcome'),'welcomeEmail',wel.checked); };
   const scp = el.querySelector('[data-pop-scanner]');
   if(scp) scp.onchange = function(){ setOnboarding(scp.getAttribute('data-pop-scanner'),'scannerProgram',scp.checked); };   // VDA128
+  const prv = el.querySelector('[data-pop-private]');
+  if(prv) prv.onchange = function(){ setOnboarding(prv.getAttribute('data-pop-private'),'privatePractice',prv.checked); };   // VDA132
 }
 // VDA128: who flagged the Scanner Program, and when (the database stamps it)
 function scanFlagWho(o){
@@ -4113,7 +4132,8 @@ function setOnboarding(id, field, on){
   patch.visits=ensureVisitToday(o.visits, lastColor(o)); patch.visited=true;
   upsertLocal(id, patch);
   save(true); rebuild();
-  toast(val?(field==='starterKit'?'Starter Kit flagged':field==='scannerProgram'?'Scanner Program flagged — the team gets an email':'Welcome Email flagged'):'Cleared',true);
+  toast(field==='privatePractice'?(val?'Marked as a private practice':'Private practice mark removed')
+    :val?(field==='starterKit'?'Starter Kit flagged':field==='scannerProgram'?'Scanner Program flagged — the team gets an email':'Welcome Email flagged'):'Cleared',true);
 }
 function refreshMap(filtered){
   buildMap();
@@ -4732,6 +4752,7 @@ function openDetail(id, opt){
       <div class="dcard"><div class="dl">Email</div>${o.email?`<a class="dv" href="mailto:${esc(o.email)}">${esc(o.email)}</a>`:'<div class="dv" style="color:var(--ink-faint)">—</div>'}</div>
       <div class="dcard"><div class="dl">Scanner</div><div class="dv" style="${scOn?'color:var(--teal-deep)':''}">${esc(o.scanner)||'—'}</div></div>
       <div class="dcard"><div class="dl">Current Lab</div><div class="dv">${esc(o.lab||'')||'—'}</div></div>
+      <div class="dcard"><div class="dl">Practice</div><div class="dv" style="${o.privatePractice==='Yes'?'color:var(--teal-deep)':''}">${o.privatePractice==='Yes'?'Private practice':'—'}</div></div>
       <div class="dcard"><div class="dl">Doctors</div><div class="dv">${esc(o.drs)||'—'}</div></div>
       <div class="dcard"><div class="dl">Office Hours</div><div class="dv">${esc(o.hours)||'—'}</div></div>
       <div class="dcard"><div class="dl">Visit Day / Time</div><div class="dv">${esc(o.visitDay)||'—'}</div></div>
@@ -4924,7 +4945,7 @@ async function drMailCompose(d){
 function openForm(id, prefill){
   if(mapObj){try{mapObj.closePopup();}catch(e){}}
   const isNew=!id;
-  const o=isNew?{name:"",addr:"",city:"",zip:"",lat:"",lng:"",phone:"",email:"",scanner:"",lab:"",drs:"",hours:"",visitDay:"",notes:"",starterKit:"",welcomeEmail:"",scannerProgram:"",pricelist:"",visits:[]}:officeById(id);
+  const o=isNew?{name:"",addr:"",city:"",zip:"",lat:"",lng:"",phone:"",email:"",scanner:"",lab:"",drs:"",hours:"",visitDay:"",notes:"",starterKit:"",welcomeEmail:"",scannerProgram:"",privatePractice:"",pricelist:"",visits:[]}:officeById(id);
   if(isNew && prefill){ if(prefill.lat!=null)o.lat=prefill.lat; if(prefill.lng!=null)o.lng=prefill.lng;
     if(prefill.addr)o.addr=prefill.addr; if(prefill.city)o.city=prefill.city; if(prefill.zip)o.zip=prefill.zip; }
   document.getElementById('sheetTitle').textContent=isNew?"Add Office":"Edit Office";
@@ -4958,6 +4979,7 @@ function openForm(id, prefill){
       ${SCANNERS.map(s=>`<button type="button" class="scanopt${o.scanner===s?' on':''}" data-scan="${s}">${s}</button>`).join('')}
     </div></div>
     <div class="fld"><label>Current Lab Used</label><input id="f_lab" value="${esc(o.lab||'')}" placeholder="e.g. Glidewell, local lab, in-house…"></div>
+    <div class="fld"><label>Practice</label><div class="onbox"><label class="onrow"><input type="checkbox" id="f_private" ${o.privatePractice==='Yes'?'checked':''}> <span>Private Practice</span></label></div></div>
     <div class="fld"><label>Doctor(s)</label><input id="f_drs" value="${esc(o.drs)}" placeholder="Dr. Jane Smith"></div>
     <div class="fld"><label>Office Hours</label><input id="f_hours" value="${esc(o.hours)}" placeholder="Mon–Fri 8–5"></div>
     <div class="fld"><label>Visit Day / Time</label><input id="f_visit" value="${esc(o.visitDay)}" placeholder="Tue 10am"></div>
@@ -5149,6 +5171,7 @@ function saveForm(id,getScan,getVisits,getActive){
     starterKit:(document.getElementById('f_starterkit')&&document.getElementById('f_starterkit').checked)?'Yes':'',
     welcomeEmail:(document.getElementById('f_welcomeemail')&&document.getElementById('f_welcomeemail').checked)?'Yes':'',
     scannerProgram:(document.getElementById('f_scannerprogram')&&document.getElementById('f_scannerprogram').checked)?'Yes':'',   // VDA128
+    privatePractice:(document.getElementById('f_private')&&document.getElementById('f_private').checked)?'Yes':'',   // VDA132
     pricelist:(function(){ const sel=document.getElementById('f_pricelist'); if(!sel)return ""; const v=sel.value; if(v==='Other'){ return g('f_pricelist_other'); } return v; })(),
     active:(getActive?getActive():true)};
   // AUTO-LOG A VISIT ON EDIT: if this is an existing office and the rep actually
@@ -5156,7 +5179,7 @@ function saveForm(id,getScan,getVisits,getActive){
   // record a visit dated today (carrying the last status color), so they don't
   // have to tap "Log visit". One per day max (ensureVisitToday guards that).
   if(id && existing){
-    const fields=["name","addr","city","zip","phone","email","scanner","lab","drs","hours","visitDay","notes","starterKit","welcomeEmail","scannerProgram","pricelist"];
+    const fields=["name","addr","city","zip","phone","email","scanner","lab","drs","hours","visitDay","notes","starterKit","welcomeEmail","scannerProgram","privatePractice","pricelist"];
     const fieldChanged=fields.some(k=>String((data[k]==null?"":data[k]))!==String((existing[k]==null?"":existing[k])));
     const visitsChanged=visitsToString(visits)!==visitsToString(parseVisits(existing.visits));
     if(fieldChanged||visitsChanged){
